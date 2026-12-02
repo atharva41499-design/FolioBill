@@ -12,6 +12,7 @@ import {
   loadGuestSavedInvoices,
   loadScopedDraft,
   mergeGuestInvoicesWithRemote,
+  purgeAllUserDraftStorage,
   purgeLegacyGlobalStorage,
   saveGuestBankDetails,
   saveScopedDraft,
@@ -105,17 +106,38 @@ test('purgeLegacyGlobalStorage wipes stale foliobill keys and isolates guest vs 
     assert.equal(loadGuestBankDetails().bankName, '');
     assert.equal(loadScopedDraft({ kind: 'guest' }), null);
 
-    // Save draft for User A and verify User B and Guest cannot see it
+    // Save draft for User A with bank credentials and verify:
+    // 1) User B and Guest cannot see it
+    // 2) localStorage never receives settled.user.*
+    // 3) sessionStorage strips sensitive bank fields completely
     const userADraft = createBlankInvoice();
     userADraft.client.company = 'User A Client';
+    userADraft.bank.bankName = 'Mercury Bank';
+    userADraft.bank.accountNumber = '9988776655';
+    userADraft.bank.routingCode = '021000021';
+    userADraft.bank.upiOrHandle = 'maya@okaxis';
     saveScopedDraft({ kind: 'user', uid: 'uid_a' }, userADraft);
 
-    assert.equal(
-      loadScopedDraft({ kind: 'user', uid: 'uid_a' })?.client.company,
-      'User A Client'
-    );
+    assert.equal(window.localStorage.getItem('settled.user.uid_a.draft.v1'), null);
+    const rawSessionDraft = window.sessionStorage.getItem('settled.user.uid_a.draft.v1');
+    assert.ok(rawSessionDraft);
+    const parsedSessionDraft = JSON.parse(rawSessionDraft);
+    assert.equal(parsedSessionDraft.bank.bankName, '');
+    assert.equal(parsedSessionDraft.bank.accountNumber, '');
+    assert.equal(parsedSessionDraft.bank.routingCode, '');
+    assert.equal(parsedSessionDraft.bank.upiOrHandle, '');
+
+    const loadedUserADraft = loadScopedDraft({ kind: 'user', uid: 'uid_a' });
+    assert.equal(loadedUserADraft?.client.company, 'User A Client');
+    assert.equal(loadedUserADraft?.bank.accountNumber, '');
     assert.equal(loadScopedDraft({ kind: 'user', uid: 'uid_b' }), null);
     assert.equal(loadScopedDraft({ kind: 'guest' }), null);
+
+    // Sign-out cleanup wipes all settled.user.* keys from both localStorage and sessionStorage
+    window.localStorage.setItem('settled.user.uid_stale.draft.v1', '{"id":"old"}');
+    purgeAllUserDraftStorage();
+    assert.equal(window.sessionStorage.getItem('settled.user.uid_a.draft.v1'), null);
+    assert.equal(window.localStorage.getItem('settled.user.uid_stale.draft.v1'), null);
 
     // Sample previews are never saved to any scope draft
     saveScopedDraft({ kind: 'guest' }, createInfluencerSampleInvoice());

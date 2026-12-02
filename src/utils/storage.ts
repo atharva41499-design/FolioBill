@@ -72,8 +72,8 @@ function getSessionStorage(): Storage | undefined {
 }
 
 /**
- * Clears unscoped legacy global keys from earlier app versions so stale
- * default/sample or cross-account drafts never reappear on startup.
+ * Clears unscoped legacy global keys and any previously persisted user drafts
+ * from persistent localStorage so sensitive bank info or stale drafts never remain.
  */
 export function purgeLegacyGlobalStorage(): void {
   const ls = getLocalStorage();
@@ -81,6 +81,40 @@ export function purgeLegacyGlobalStorage(): void {
   for (const key of LEGACY_KEYS) {
     safeRemoveKey(ls, key);
     safeRemoveKey(ss, key);
+  }
+  if (ls) {
+    try {
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < ls.length; i += 1) {
+        const key = ls.key(i);
+        if (key && key.startsWith('settled.user.')) {
+          keysToDelete.push(key);
+        }
+      }
+      keysToDelete.forEach((key) => safeRemoveKey(ls, key));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function purgeAllUserDraftStorage(): void {
+  const ls = getLocalStorage();
+  const ss = getSessionStorage();
+  for (const storage of [ls, ss]) {
+    if (!storage) continue;
+    try {
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && key.startsWith('settled.user.')) {
+          keysToDelete.push(key);
+        }
+      }
+      keysToDelete.forEach((key) => safeRemoveKey(storage, key));
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -208,10 +242,10 @@ export function saveGuestInvoicesList(invoices: InvoiceData[]): void {
 }
 
 /**
- * Loads the active builder draft for the given scope.
- * - Guest scope uses sessionStorage so new runs/tabs always start fresh.
- * - User scope uses per-UID localStorage isolated from guest and other users.
- * Untouched sample previews are never restored as active drafts.
+ * Loads the active builder draft for the given scope from sessionStorage.
+ * - Guest scope keeps tab drafts in sessionStorage so new runs always start fresh.
+ * - User scope uses per-UID sessionStorage with sensitive bank fields stripped
+ *   (bank defaults are hydrated strictly from owner-gated Firestore).
  */
 export function loadScopedDraft(scope: StorageScope): InvoiceData | null {
   const raw =
@@ -222,12 +256,16 @@ export function loadScopedDraft(scope: StorageScope): InvoiceData | null {
           null
         )
       : safeReadJson<Partial<InvoiceData> | null>(
-          getLocalStorage(),
+          getSessionStorage(),
           userDraftKey(scope.uid),
           null
         );
   if (!raw || isSampleInvoiceId(raw.id)) return null;
-  return normalizeLoadedInvoice(raw);
+  const normalized = normalizeLoadedInvoice(raw);
+  if (scope.kind === 'user') {
+    normalized.bank = { ...EMPTY_BANK_DETAILS };
+  }
+  return normalized;
 }
 
 export function saveScopedDraft(
@@ -238,7 +276,12 @@ export function saveScopedDraft(
   if (scope.kind === 'guest') {
     safeWriteJson(getSessionStorage(), GUEST_KEYS.draft, invoice);
   } else {
-    safeWriteJson(getLocalStorage(), userDraftKey(scope.uid), invoice);
+    // Strip sensitive bank details before writing any authenticated draft to browser storage
+    const sanitizedForSession: InvoiceData = {
+      ...invoice,
+      bank: { ...EMPTY_BANK_DETAILS },
+    };
+    safeWriteJson(getSessionStorage(), userDraftKey(scope.uid), sanitizedForSession);
   }
 }
 
@@ -246,6 +289,7 @@ export function clearScopedDraft(scope: StorageScope): void {
   if (scope.kind === 'guest') {
     safeRemoveKey(getSessionStorage(), GUEST_KEYS.draft);
   } else {
+    safeRemoveKey(getSessionStorage(), userDraftKey(scope.uid));
     safeRemoveKey(getLocalStorage(), userDraftKey(scope.uid));
   }
 }

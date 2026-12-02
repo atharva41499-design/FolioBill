@@ -54,6 +54,7 @@ import {
   loadScopedDraft,
   markWelcomeSeen,
   mergeGuestInvoicesWithRemote,
+  purgeAllUserDraftStorage,
   purgeLegacyGlobalStorage,
   saveGuestBankDetails,
   saveGuestCountryCode,
@@ -671,6 +672,12 @@ export default function App() {
 
   const handleSignOutToWelcome = async () => {
     await signOutUser();
+    purgeAllUserDraftStorage();
+    clearScopedDraft({ kind: 'guest' });
+    setSavedBank(EMPTY_BANK_DETAILS);
+    setSavedSender(EMPTY_SENDER_PROFILE);
+    setSavedInvoices([]);
+    setInvoice(createBlankInvoice());
     setView('builder');
     setStep(1);
     setIsReturningVisitor(true);

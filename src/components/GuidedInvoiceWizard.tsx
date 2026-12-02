@@ -7,8 +7,11 @@ import {
   ChevronUp,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Info,
+  Lock,
   Mail,
   MessageCircle,
   Palette,
@@ -196,6 +199,7 @@ export function GuidedInvoiceWizard({
   const [qrError, setQrError] = useState<string | null>(null);
   const [isProcessingQr, setIsProcessingQr] = useState(false);
   const [showTaxGuide, setShowTaxGuide] = useState(true);
+  const [hideAccountNumber, setHideAccountNumber] = useState(false);
   const [showDiscountAndNotes, setShowDiscountAndNotes] = useState(
     invoice.discountValue > 0 || Boolean(invoice.notes.trim())
   );
@@ -606,16 +610,41 @@ export function GuidedInvoiceWizard({
                 >
                   Account Number / IBAN
                 </label>
-                <input
-                  id="step1-account-number"
-                  type="text"
-                  value={invoice.bank.accountNumber}
-                  onChange={(e) =>
-                    updateBank({ accountNumber: e.target.value })
-                  }
-                  placeholder="e.g. 202499817402"
-                  className={`${inputClass} font-mono tabular-nums`}
-                />
+                <div className="relative">
+                  <input
+                    id="step1-account-number"
+                    type={hideAccountNumber ? 'password' : 'text'}
+                    autoComplete="off"
+                    value={invoice.bank.accountNumber}
+                    onChange={(e) =>
+                      updateBank({ accountNumber: e.target.value })
+                    }
+                    placeholder="e.g. 202499817402"
+                    className={`${inputClass} pr-10 font-mono tabular-nums`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setHideAccountNumber((prev) => !prev)}
+                    aria-label={
+                      hideAccountNumber
+                        ? 'Show account number'
+                        : 'Hide account number'
+                    }
+                    aria-pressed={hideAccountNumber}
+                    title={
+                      hideAccountNumber
+                        ? 'Show account number'
+                        : 'Hide account number'
+                    }
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-r-lg"
+                  >
+                    {hideAccountNumber ? (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -915,6 +944,16 @@ export function GuidedInvoiceWizard({
                   </div>
                 </div>
               )}
+            </div>
+
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-400">
+              <Lock
+                className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <p>
+                Your bank details stay private to your signed-in Google account and are never stored in browser cache or visible to other users.
+              </p>
             </div>
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
