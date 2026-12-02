@@ -93,7 +93,7 @@ export function InvoicePreview({
   const isClientPlaceholder =
     !invoice.client.company.trim() && !invoice.client.name.trim();
 
-  const monogram = (senderTitle || 'FB')
+  const monogram = (senderTitle || 'S')
     .split(/\s+/)
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase() || '')

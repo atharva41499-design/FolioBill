@@ -156,7 +156,7 @@ export function createBlankInvoice(
     tdsEnabled: false,
     tdsRate: 10,
     notes: '',
-    paymentTerms: 'Payment due within 14 days via bank transfer.',
+    paymentTerms: '',
     templateId,
     accentColor,
     customAccentHex,

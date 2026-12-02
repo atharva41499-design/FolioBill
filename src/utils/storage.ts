@@ -1,18 +1,39 @@
-import type { BankDetails, InvoiceData, SenderProfile, ThemeMode } from '../types/invoice';
 import { EMPTY_BANK_DETAILS, EMPTY_SENDER_PROFILE } from '../data/presets';
+import type { BankDetails, InvoiceData, SenderProfile, ThemeMode } from '../types/invoice';
+import { hasAnyBankDetails } from './invoiceMath';
 
-const STORAGE_KEYS = {
-  bank: 'foliobill.bankDetails.v1',
-  sender: 'foliobill.senderProfile.v1',
-  draft: 'foliobill.currentDraft.v1',
-  savedInvoices: 'foliobill.savedInvoices.v1',
-  countryCode: 'foliobill.defaultCountryCode.v1',
-  theme: 'foliobill.themeMode.v1',
+export type StorageScope = { kind: 'guest' } | { kind: 'user'; uid: string };
+
+const LEGACY_KEYS = [
+  'foliobill.bankDetails.v1',
+  'foliobill.senderProfile.v1',
+  'foliobill.currentDraft.v1',
+  'foliobill.savedInvoices.v1',
+  'foliobill.defaultCountryCode.v1',
+  'foliobill.themeMode.v1',
+];
+
+const GUEST_KEYS = {
+  bank: 'settled.guest.bank.v1',
+  sender: 'settled.guest.sender.v1',
+  draft: 'settled.guest.draft.v1',
+  savedInvoices: 'settled.guest.savedInvoices.v1',
+  countryCode: 'settled.guest.countryCode.v1',
+  theme: 'settled.guest.theme.v1',
 };
 
-function safeReadJson<T>(key: string, fallback: T): T {
+function userDraftKey(uid: string): string {
+  return `settled.user.${uid}.draft.v1`;
+}
+
+function safeReadJson<T>(
+  storage: Storage | undefined,
+  key: string,
+  fallback: T
+): T {
+  if (!storage) return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = storage.getItem(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -20,12 +41,87 @@ function safeReadJson<T>(key: string, fallback: T): T {
   }
 }
 
-function safeWriteJson<T>(key: string, value: T): void {
+function safeWriteJson<T>(
+  storage: Storage | undefined,
+  key: string,
+  value: T
+): void {
+  if (!storage) return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    storage.setItem(key, JSON.stringify(value));
   } catch {
     // Ignore quota / private mode storage errors gracefully
   }
+}
+
+function safeRemoveKey(storage: Storage | undefined, key: string): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+function getLocalStorage(): Storage | undefined {
+  return typeof window !== 'undefined' ? window.localStorage : undefined;
+}
+
+function getSessionStorage(): Storage | undefined {
+  return typeof window !== 'undefined' ? window.sessionStorage : undefined;
+}
+
+/**
+ * Clears unscoped legacy global keys from earlier app versions so stale
+ * default/sample or cross-account drafts never reappear on startup.
+ */
+export function purgeLegacyGlobalStorage(): void {
+  const ls = getLocalStorage();
+  const ss = getSessionStorage();
+  for (const key of LEGACY_KEYS) {
+    safeRemoveKey(ls, key);
+    safeRemoveKey(ss, key);
+  }
+}
+
+export function isSampleInvoiceId(id: string | undefined | null): boolean {
+  return typeof id === 'string' && id.startsWith('inv_sample_');
+}
+
+export function hasMeaningfulDraftContent(invoice: InvoiceData): boolean {
+  if (isSampleInvoiceId(invoice.id)) return false;
+  const hasSender = Boolean(
+    invoice.sender.businessName.trim() ||
+      invoice.sender.tagline.trim() ||
+      invoice.sender.email.trim() ||
+      invoice.sender.phone.trim() ||
+      invoice.sender.address.trim() ||
+      invoice.sender.taxId.trim() ||
+      invoice.sender.websiteOrSocial.trim() ||
+      invoice.sender.logoDataUrl
+  );
+  const hasClient = Boolean(
+    invoice.client.name.trim() ||
+      invoice.client.company.trim() ||
+      invoice.client.email.trim() ||
+      invoice.client.phone.trim() ||
+      invoice.client.address.trim()
+  );
+  const hasItems = invoice.items.some((item) =>
+    Boolean(item.description.trim() || item.details.trim() || item.rate > 0)
+  );
+  return Boolean(
+    hasAnyBankDetails(invoice.bank) ||
+      hasSender ||
+      hasClient ||
+      hasItems ||
+      invoice.projectTitle.trim() ||
+      invoice.notes.trim() ||
+      invoice.paymentTerms.trim() ||
+      invoice.discountValue > 0 ||
+      invoice.taxRate > 0 ||
+      invoice.tdsEnabled
+  );
 }
 
 export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
@@ -45,9 +141,10 @@ export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
       address: raw.client?.address ?? '',
     },
     bank: { ...EMPTY_BANK_DETAILS, ...(raw.bank || {}) },
-    items: Array.isArray(raw.items) && raw.items.length > 0
-      ? raw.items
-      : [{ id: 'item_1', description: '', details: '', quantity: 1, rate: 0 }],
+    items:
+      Array.isArray(raw.items) && raw.items.length > 0
+        ? raw.items
+        : [{ id: 'item_1', description: '', details: '', quantity: 1, rate: 0 }],
     discountType: raw.discountType ?? 'percent',
     discountValue: typeof raw.discountValue === 'number' ? raw.discountValue : 0,
     taxRate: typeof raw.taxRate === 'number' ? raw.taxRate : 0,
@@ -68,72 +165,166 @@ export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
   };
 }
 
-export function loadSavedBankDetails(): BankDetails {
-  const data = safeReadJson<Partial<BankDetails>>(STORAGE_KEYS.bank, {});
+export function loadGuestBankDetails(): BankDetails {
+  const data = safeReadJson<Partial<BankDetails>>(
+    getLocalStorage(),
+    GUEST_KEYS.bank,
+    {}
+  );
   return { ...EMPTY_BANK_DETAILS, ...data };
 }
 
-export function saveBankDetails(bank: BankDetails): void {
-  safeWriteJson(STORAGE_KEYS.bank, bank);
+export function saveGuestBankDetails(bank: BankDetails): void {
+  safeWriteJson(getLocalStorage(), GUEST_KEYS.bank, bank);
 }
 
-export function loadSavedSenderProfile(): SenderProfile {
-  const data = safeReadJson<Partial<SenderProfile>>(STORAGE_KEYS.sender, {});
+export function loadGuestSenderProfile(): SenderProfile {
+  const data = safeReadJson<Partial<SenderProfile>>(
+    getLocalStorage(),
+    GUEST_KEYS.sender,
+    {}
+  );
   return { ...EMPTY_SENDER_PROFILE, ...data };
 }
 
-export function saveSenderProfile(sender: SenderProfile): void {
-  safeWriteJson(STORAGE_KEYS.sender, sender);
+export function saveGuestSenderProfile(sender: SenderProfile): void {
+  safeWriteJson(getLocalStorage(), GUEST_KEYS.sender, sender);
 }
 
-export function loadDraftInvoice(): InvoiceData | null {
-  const raw = safeReadJson<Partial<InvoiceData> | null>(STORAGE_KEYS.draft, null);
-  return raw ? normalizeLoadedInvoice(raw) : null;
+export function loadGuestSavedInvoices(): InvoiceData[] {
+  const list = safeReadJson<Partial<InvoiceData>[]>(
+    getLocalStorage(),
+    GUEST_KEYS.savedInvoices,
+    []
+  );
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(normalizeLoadedInvoice)
+    .filter((inv) => !isSampleInvoiceId(inv.id));
 }
 
-export function saveDraftInvoice(invoice: InvoiceData): void {
-  safeWriteJson(STORAGE_KEYS.draft, invoice);
+export function saveGuestInvoicesList(invoices: InvoiceData[]): void {
+  safeWriteJson(getLocalStorage(), GUEST_KEYS.savedInvoices, invoices);
 }
 
-export function loadSavedInvoices(): InvoiceData[] {
-  const list = safeReadJson<Partial<InvoiceData>[]>(STORAGE_KEYS.savedInvoices, []);
-  return Array.isArray(list) ? list.map(normalizeLoadedInvoice) : [];
+/**
+ * Loads the active builder draft for the given scope.
+ * - Guest scope uses sessionStorage so new runs/tabs always start fresh.
+ * - User scope uses per-UID localStorage isolated from guest and other users.
+ * Untouched sample previews are never restored as active drafts.
+ */
+export function loadScopedDraft(scope: StorageScope): InvoiceData | null {
+  const raw =
+    scope.kind === 'guest'
+      ? safeReadJson<Partial<InvoiceData> | null>(
+          getSessionStorage(),
+          GUEST_KEYS.draft,
+          null
+        )
+      : safeReadJson<Partial<InvoiceData> | null>(
+          getLocalStorage(),
+          userDraftKey(scope.uid),
+          null
+        );
+  if (!raw || isSampleInvoiceId(raw.id)) return null;
+  return normalizeLoadedInvoice(raw);
 }
 
-export function saveInvoicesList(invoices: InvoiceData[]): void {
-  safeWriteJson(STORAGE_KEYS.savedInvoices, invoices);
+export function saveScopedDraft(
+  scope: StorageScope,
+  invoice: InvoiceData
+): void {
+  if (!hasMeaningfulDraftContent(invoice)) return;
+  if (scope.kind === 'guest') {
+    safeWriteJson(getSessionStorage(), GUEST_KEYS.draft, invoice);
+  } else {
+    safeWriteJson(getLocalStorage(), userDraftKey(scope.uid), invoice);
+  }
 }
 
-export function loadDefaultCountryCode(): string {
+export function clearScopedDraft(scope: StorageScope): void {
+  if (scope.kind === 'guest') {
+    safeRemoveKey(getSessionStorage(), GUEST_KEYS.draft);
+  } else {
+    safeRemoveKey(getLocalStorage(), userDraftKey(scope.uid));
+  }
+}
+
+export function loadGuestCountryCode(): string {
+  const ls = getLocalStorage();
+  if (!ls) return '1';
   try {
-    return window.localStorage.getItem(STORAGE_KEYS.countryCode) || '1';
+    return ls.getItem(GUEST_KEYS.countryCode) || '1';
   } catch {
     return '1';
   }
 }
 
-export function saveDefaultCountryCode(code: string): void {
+export function saveGuestCountryCode(code: string): void {
+  const ls = getLocalStorage();
+  if (!ls) return;
   try {
-    window.localStorage.setItem(STORAGE_KEYS.countryCode, code);
+    ls.setItem(GUEST_KEYS.countryCode, code);
   } catch {
     // ignore
   }
 }
 
-export function loadThemeMode(): ThemeMode {
+export function loadGuestThemeMode(): ThemeMode {
+  const ls = getLocalStorage();
+  if (!ls) return 'light';
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEYS.theme);
-    if (stored === 'dark' || stored === 'light') return stored;
-    return 'light';
+    const stored = ls.getItem(GUEST_KEYS.theme);
+    return stored === 'dark' ? 'dark' : 'light';
   } catch {
     return 'light';
   }
 }
 
-export function saveThemeMode(theme: ThemeMode): void {
+export function saveGuestThemeMode(theme: ThemeMode): void {
+  const ls = getLocalStorage();
+  if (!ls) return;
   try {
-    window.localStorage.setItem(STORAGE_KEYS.theme, theme);
+    ls.setItem(GUEST_KEYS.theme, theme);
   } catch {
     // ignore
   }
 }
+
+const WELCOME_SEEN_KEY = 'settled.welcomeSeen.v1';
+
+export function hasSeenWelcome(): boolean {
+  const ls = getLocalStorage();
+  if (!ls) return false;
+  try {
+    return ls.getItem(WELCOME_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markWelcomeSeen(): void {
+  const ls = getLocalStorage();
+  if (!ls) return;
+  try {
+    ls.setItem(WELCOME_SEEN_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function mergeGuestInvoicesWithRemote(
+  localInvoices: InvoiceData[],
+  remoteInvoices: InvoiceData[]
+): { toUpload: InvoiceData[]; merged: InvoiceData[] } {
+  const remoteIds = new Set(remoteInvoices.map((inv) => inv.id));
+  const toUpload = localInvoices.filter(
+    (inv) => !isSampleInvoiceId(inv.id) && !remoteIds.has(inv.id)
+  );
+  const merged = [...toUpload, ...remoteInvoices].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt)
+  );
+  return { toUpload, merged };
+}
+
+

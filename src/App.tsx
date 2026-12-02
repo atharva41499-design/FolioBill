@@ -3,9 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { GuidedInvoiceWizard } from './components/GuidedInvoiceWizard';
 import { InvoicePreview } from './components/InvoicePreview';
 import { SavedInvoicesPanel } from './components/SavedInvoicesPanel';
+import { SettledWelcomeScreen } from './components/SettledWelcomeScreen';
 import { TopBar } from './components/TopBar';
 import { useAuth } from './context/AuthContext';
 import {
+  EMPTY_BANK_DETAILS,
+  EMPTY_SENDER_PROFILE,
   TEMPLATE_OPTIONS,
   createBlankInvoice,
   createInfluencerSampleInvoice,
@@ -29,7 +32,10 @@ import type {
   WizardStep,
   WorkspaceView,
 } from './types/invoice';
-import { incrementInvoiceNumber } from './utils/invoiceMath';
+import {
+  hasAnyBankDetails,
+  incrementInvoiceNumber,
+} from './utils/invoiceMath';
 import {
   buildInvoicePdfBlob,
   canShareFiles,
@@ -37,18 +43,25 @@ import {
   exportInvoiceElementToPdf,
 } from './utils/pdfExport';
 import {
-  loadDefaultCountryCode,
-  loadDraftInvoice,
-  loadSavedBankDetails,
-  loadSavedInvoices,
-  loadSavedSenderProfile,
-  loadThemeMode,
-  saveBankDetails,
-  saveDefaultCountryCode,
-  saveDraftInvoice,
-  saveInvoicesList,
-  saveSenderProfile,
-  saveThemeMode,
+  clearScopedDraft,
+  hasSeenWelcome,
+  isSampleInvoiceId,
+  loadGuestBankDetails,
+  loadGuestCountryCode,
+  loadGuestSavedInvoices,
+  loadGuestSenderProfile,
+  loadGuestThemeMode,
+  loadScopedDraft,
+  markWelcomeSeen,
+  mergeGuestInvoicesWithRemote,
+  purgeLegacyGlobalStorage,
+  saveGuestBankDetails,
+  saveGuestCountryCode,
+  saveGuestInvoicesList,
+  saveGuestSenderProfile,
+  saveGuestThemeMode,
+  saveScopedDraft,
+  type StorageScope,
 } from './utils/storage';
 
 export default function App() {
@@ -62,33 +75,48 @@ export default function App() {
     signOutUser,
   } = useAuth();
 
-  const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
-  const [savedBank, setSavedBank] = useState<BankDetails>(() =>
-    loadSavedBankDetails()
-  );
-  const [savedSender, setSavedSender] = useState<SenderProfile>(() =>
-    loadSavedSenderProfile()
-  );
-  const [savedInvoices, setSavedInvoices] = useState<InvoiceData[]>(() =>
-    loadSavedInvoices()
-  );
-  const [defaultCountryCode, setDefaultCountryCode] = useState<string>(() =>
-    loadDefaultCountryCode()
-  );
-
-  const [invoice, setInvoice] = useState<InvoiceData>(() => {
-    const draft = loadDraftInvoice();
-    if (draft) return draft;
-    return createBlankInvoice(loadSavedBankDetails(), loadSavedSenderProfile());
+  // Purge legacy unscoped keys once so stale default/sample data cannot persist across logins or guest sessions
+  useState(() => {
+    purgeLegacyGlobalStorage();
+    return true;
   });
+
+  const [theme, setTheme] = useState<ThemeMode>('light');
+  const [savedBank, setSavedBank] = useState<BankDetails>(EMPTY_BANK_DETAILS);
+  const [savedSender, setSavedSender] = useState<SenderProfile>(
+    EMPTY_SENDER_PROFILE
+  );
+  const [savedInvoices, setSavedInvoices] = useState<InvoiceData[]>([]);
+  const [defaultCountryCode, setDefaultCountryCode] = useState<string>('1');
+
+  const [invoice, setInvoice] = useState<InvoiceData>(() =>
+    createBlankInvoice()
+  );
 
   const [view, setView] = useState<WorkspaceView>('builder');
   const [step, setStep] = useState<WizardStep>(1);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [firestoreError, setFirestoreError] = useState<Error | null>(null);
+  const [isReturningVisitor, setIsReturningVisitor] = useState<boolean>(() =>
+    hasSeenWelcome()
+  );
+  const [hasEnteredWorkspace, setHasEnteredWorkspace] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+    );
+  });
+  const [welcomeAuthError, setWelcomeAuthError] = useState<string | null>(null);
+  const [scopeHydrated, setScopeHydrated] = useState(false);
 
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
+  const migratedUidsRef = useRef<Set<string>>(new Set());
+
+  const activeScope: StorageScope =
+    user && user.emailVerified
+      ? { kind: 'user', uid: user.uid }
+      : { kind: 'guest' };
 
   if (firestoreError) {
     throw firestoreError;
@@ -108,28 +136,67 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-    saveThemeMode(theme);
-  }, [theme]);
+    if (scopeHydrated && (!user || !user.emailVerified)) {
+      saveGuestThemeMode(theme);
+    }
+  }, [theme, scopeHydrated, user]);
 
   useEffect(() => {
     if (authError) {
-      showToast(authError);
+      if (!hasEnteredWorkspace) {
+        setWelcomeAuthError(authError);
+      } else {
+        showToast(authError);
+      }
       clearAuthError();
     }
-  }, [authError, clearAuthError]);
+  }, [authError, clearAuthError, hasEnteredWorkspace]);
 
   useEffect(() => {
-    saveDraftInvoice(invoice);
-  }, [invoice]);
+    if (!authReady || !scopeHydrated) return;
+    const scope: StorageScope =
+      user && user.emailVerified
+        ? { kind: 'user', uid: user.uid }
+        : { kind: 'guest' };
+    saveScopedDraft(scope, invoice);
+  }, [invoice, authReady, scopeHydrated, user]);
 
-  // Sync user's Firestore settings & saved/exported invoices when signed in
+  // Synchronize workspace state strictly to either the signed-in Gmail UID
+  // (Firestore) or an isolated Guest scope—never mixing data between them.
   useEffect(() => {
     if (!authReady) return;
 
     if (!user || !user.emailVerified) {
-      setSavedInvoices(loadSavedInvoices());
+      const guestBank = loadGuestBankDetails();
+      const guestSender = loadGuestSenderProfile();
+      const guestSaved = loadGuestSavedInvoices();
+      const guestCountry = loadGuestCountryCode();
+      const guestTheme = loadGuestThemeMode();
+      const guestDraft = loadScopedDraft({ kind: 'guest' });
+
+      setSavedBank(guestBank);
+      setSavedSender(guestSender);
+      setSavedInvoices(guestSaved);
+      setDefaultCountryCode(guestCountry);
+      setTheme(guestTheme);
+      setInvoice(
+        guestDraft || createBlankInvoice(guestBank, guestSender)
+      );
+      setScopeHydrated(true);
       return;
     }
+
+    // Clear previous scope immediately before loading this Gmail user's Firestore data
+    setScopeHydrated(false);
+    setSavedBank(EMPTY_BANK_DETAILS);
+    setSavedSender(EMPTY_SENDER_PROFILE);
+    setSavedInvoices([]);
+    setInvoice(createBlankInvoice());
+
+    markWelcomeSeen();
+    setIsReturningVisitor(true);
+    setHasEnteredWorkspace(true);
+    setWelcomeAuthError(null);
 
     let cancelled = false;
 
@@ -137,27 +204,34 @@ export default function App() {
       try {
         const remoteSettings = await loadUserSettings(user.uid);
         if (cancelled) return;
-        if (remoteSettings) {
-          setSavedBank(remoteSettings.bank);
-          setSavedSender(remoteSettings.sender);
-          setDefaultCountryCode(remoteSettings.defaultCountryCode);
-          setTheme(remoteSettings.themePreference);
-          saveBankDetails(remoteSettings.bank);
-          saveSenderProfile(remoteSettings.sender);
-          saveDefaultCountryCode(remoteSettings.defaultCountryCode);
 
-          // Hydrate blank current draft if user hasn't entered bank/sender yet
-          setInvoice((prev) => {
-            const hasLocalBank =
-              prev.bank.bankName.trim() || prev.bank.accountNumber.trim();
-            const hasLocalSender = prev.sender.businessName.trim();
-            return {
-              ...prev,
-              bank: hasLocalBank ? prev.bank : remoteSettings.bank,
-              sender: hasLocalSender ? prev.sender : remoteSettings.sender,
-            };
+        const nextBank = remoteSettings?.bank || EMPTY_BANK_DETAILS;
+        const nextSender = remoteSettings?.sender || EMPTY_SENDER_PROFILE;
+        const nextCountry = remoteSettings?.defaultCountryCode || '1';
+        const nextTheme = remoteSettings?.themePreference || 'light';
+
+        setSavedBank(nextBank);
+        setSavedSender(nextSender);
+        setDefaultCountryCode(nextCountry);
+        setTheme(nextTheme);
+
+        const userDraft = loadScopedDraft({ kind: 'user', uid: user.uid });
+        if (userDraft) {
+          const hasDraftBank =
+            userDraft.bank.bankName.trim() ||
+            userDraft.bank.accountNumber.trim() ||
+            userDraft.bank.accountHolder.trim();
+          const hasDraftSender =
+            userDraft.sender.businessName.trim() || userDraft.sender.logoDataUrl;
+          setInvoice({
+            ...userDraft,
+            bank: hasDraftBank ? userDraft.bank : nextBank,
+            sender: hasDraftSender ? userDraft.sender : nextSender,
           });
+        } else {
+          setInvoice(createBlankInvoice(nextBank, nextSender));
         }
+        setScopeHydrated(true);
       } catch (err) {
         if (!cancelled) {
           setFirestoreError(
@@ -170,7 +244,39 @@ export default function App() {
     const unsubscribe = subscribeUserInvoices(
       user.uid,
       (remoteInvoices) => {
-        if (!cancelled) {
+        if (cancelled) return;
+        const guestSavedInvoices = loadGuestSavedInvoices();
+        if (
+          guestSavedInvoices.length > 0 &&
+          !migratedUidsRef.current.has(user.uid)
+        ) {
+          migratedUidsRef.current.add(user.uid);
+          const { toUpload, merged } = mergeGuestInvoicesWithRemote(
+            guestSavedInvoices,
+            remoteInvoices
+          );
+          setSavedInvoices(merged);
+          if (toUpload.length > 0) {
+            void Promise.all(
+              toUpload.map((inv) => saveInvoiceToFirestore(user.uid, inv))
+            )
+              .then(() => {
+                saveGuestInvoicesList([]);
+                showToast(
+                  `Synced ${toUpload.length} guest ${
+                    toUpload.length === 1 ? 'invoice' : 'invoices'
+                  } to your account.`
+                );
+              })
+              .catch((err) => {
+                setFirestoreError(
+                  err instanceof Error ? err : new Error(String(err))
+                );
+              });
+          } else {
+            saveGuestInvoicesList([]);
+          }
+        } else {
           setSavedInvoices(remoteInvoices);
         }
       },
@@ -202,9 +308,23 @@ export default function App() {
     }
   };
 
-  const handleSaveBankAndSenderDefaults = () => {
-    saveBankDetails(invoice.bank);
-    saveSenderProfile(invoice.sender);
+  const handleSaveBankAndSenderDefaults = (options?: {
+    fromNextButton?: boolean;
+  }) => {
+    const isSample = isSampleInvoiceId(invoice.id);
+    const hasCustomDefaults = Boolean(
+      hasAnyBankDetails(invoice.bank) ||
+        invoice.sender.businessName.trim() ||
+        invoice.sender.logoDataUrl
+    );
+
+    if (options?.fromNextButton) {
+      // Never auto-save sample previews or guest defaults behind the user's back on Next
+      if (isSample || !hasCustomDefaults || !user || !user.emailVerified) {
+        return;
+      }
+    }
+
     setSavedBank(invoice.bank);
     setSavedSender(invoice.sender);
 
@@ -220,7 +340,9 @@ export default function App() {
           setFirestoreError(err instanceof Error ? err : new Error(String(err)));
         });
     } else {
-      showToast('Your bank & business details are saved.');
+      saveGuestBankDetails(invoice.bank);
+      saveGuestSenderProfile(invoice.sender);
+      showToast('Your bank & business details are saved for this browser.');
     }
   };
 
@@ -230,8 +352,8 @@ export default function App() {
       const next = exists
         ? prev.map((item) => (item.id === record.id ? record : item))
         : [record, ...prev];
-      if (!user) {
-        saveInvoicesList(next);
+      if (!user || !user.emailVerified) {
+        saveGuestInvoicesList(next);
       }
       return next;
     });
@@ -246,6 +368,7 @@ export default function App() {
   };
 
   const handleCreateBlank = () => {
+    clearScopedDraft(activeScope);
     const nextNumber = incrementInvoiceNumber(invoice.invoiceNumber);
     const effectiveSender = savedSender.logoDataUrl
       ? savedSender
@@ -290,6 +413,9 @@ export default function App() {
   const handleSaveToHistory = () => {
     const stamped: InvoiceData = {
       ...invoice,
+      id: isSampleInvoiceId(invoice.id)
+        ? `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        : invoice.id,
       updatedAt: new Date().toISOString(),
     };
     setInvoice(stamped);
@@ -325,8 +451,8 @@ export default function App() {
   const handleDeleteSaved = (id: string) => {
     setSavedInvoices((prev) => {
       const next = prev.filter((item) => item.id !== id);
-      if (!user) {
-        saveInvoicesList(next);
+      if (!user || !user.emailVerified) {
+        saveGuestInvoicesList(next);
       }
       return next;
     });
@@ -352,8 +478,8 @@ export default function App() {
             }
           : item
       );
-      if (!user) {
-        saveInvoicesList(next);
+      if (!user || !user.emailVerified) {
+        saveGuestInvoicesList(next);
       }
       return next;
     });
@@ -386,6 +512,9 @@ export default function App() {
         : invoice.status;
     const stamped: InvoiceData = {
       ...invoice,
+      id: isSampleInvoiceId(invoice.id)
+        ? `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        : invoice.id,
       status: nextStatus,
       exportedAt: nowIso,
       updatedAt: nowIso,
@@ -509,7 +638,6 @@ export default function App() {
 
   const handleCountryCodeChange = (code: string) => {
     setDefaultCountryCode(code);
-    saveDefaultCountryCode(code);
     if (user && user.emailVerified) {
       void saveUserSettings(user.uid, {
         defaultCountryCode: code,
@@ -519,8 +647,51 @@ export default function App() {
       }).catch((err) => {
         setFirestoreError(err instanceof Error ? err : new Error(String(err)));
       });
+    } else {
+      saveGuestCountryCode(code);
     }
   };
+
+  const handleWelcomeLogIn = async () => {
+    setWelcomeAuthError(null);
+    const loggedInUser = await signInWithGoogle();
+    if (loggedInUser) {
+      markWelcomeSeen();
+      setIsReturningVisitor(true);
+      setHasEnteredWorkspace(true);
+    }
+  };
+
+  const handleContinueAsGuest = () => {
+    markWelcomeSeen();
+    setIsReturningVisitor(true);
+    setWelcomeAuthError(null);
+    setHasEnteredWorkspace(true);
+  };
+
+  const handleSignOutToWelcome = async () => {
+    await signOutUser();
+    setView('builder');
+    setStep(1);
+    setIsReturningVisitor(true);
+    setHasEnteredWorkspace(false);
+  };
+
+  // Show Settled cinematic welcome screen as the initial entry layer unless
+  // an authenticated session is already active or ?autostart=1 was passed.
+  const isAuthenticatedUser = Boolean(user && user.emailVerified);
+  if (!hasEnteredWorkspace && !isAuthenticatedUser) {
+    return (
+      <SettledWelcomeScreen
+        authReady={authReady}
+        isSigningIn={isSigningIn}
+        authError={welcomeAuthError}
+        isReturningVisitor={isReturningVisitor}
+        onLogIn={handleWelcomeLogIn}
+        onContinueAsGuest={handleContinueAsGuest}
+      />
+    );
+  }
 
   return (
     <div
@@ -536,7 +707,7 @@ export default function App() {
         isSigningIn={isSigningIn}
         onToggleTheme={handleToggleTheme}
         onSignIn={() => void signInWithGoogle()}
-        onSignOut={() => void signOutUser()}
+        onSignOut={() => void handleSignOutToWelcome()}
         onSelectView={setView}
         onNewBlank={handleCreateBlank}
         onLoadCreatorSample={handleLoadCreatorSample}

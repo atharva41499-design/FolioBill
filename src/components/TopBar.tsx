@@ -44,9 +44,9 @@ export function TopBar({
             e.preventDefault();
             onSelectView('builder');
           }}
-          className="text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+          className="font-serif text-2xl font-medium tracking-[-0.03em] text-slate-900 dark:text-white whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
         >
-          FolioBill
+          settled<span className="text-[#9A744B]">.</span>
         </a>
 
         <nav
@@ -154,7 +154,7 @@ export function TopBar({
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-              {isSigningIn ? 'Signing in...' : 'Sign In'}
+              {isSigningIn ? 'Signing in...' : 'Log in'}
             </button>
           )}
 
