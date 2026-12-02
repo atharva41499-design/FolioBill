@@ -1,0 +1,6 @@
+{
+  "name": "FolioBill",
+  "description": "Professional invoice generator with saved bank details, curated design templates, automatic contact detection, and direct email or WhatsApp dispatch for small businesses and micro-influencers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

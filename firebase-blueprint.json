@@ -1,0 +1,333 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account root record stored strictly for the account owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Verified account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Account display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Private user bank defaults, sender branding profile, and workspace preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defaultCountryCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "maxLength": 16
+        },
+        "bank": {
+          "type": "object",
+          "description": "Saved default bank and payout details."
+        },
+        "sender": {
+          "type": "object",
+          "description": "Saved default sender profile and compressed logo."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "defaultCountryCode", "themePreference", "bank", "sender", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Saved or exported invoice metadata, client details, styling, and payment status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "issueDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "EUR", "GBP", "INR", "CAD", "AUD", "SGD"],
+          "maxLength": 8
+        },
+        "projectTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sender": {
+          "type": "object",
+          "description": "Snapshot of sender identity and logo at invoice save/export time."
+        },
+        "client": {
+          "type": "object",
+          "description": "Snapshot of client contact and billing address."
+        },
+        "bank": {
+          "type": "object",
+          "description": "Snapshot of remittance bank details."
+        },
+        "discountType": {
+          "type": "string",
+          "enum": ["percent", "fixed"],
+          "maxLength": 16
+        },
+        "discountValue": {
+          "type": "number"
+        },
+        "taxRate": {
+          "type": "number"
+        },
+        "taxMode": {
+          "type": "string",
+          "enum": ["simple", "gst"],
+          "maxLength": 16
+        },
+        "gstRegime": {
+          "type": "string",
+          "enum": ["cgst_sgst", "igst"],
+          "maxLength": 16
+        },
+        "tdsEnabled": {
+          "type": "boolean"
+        },
+        "tdsRate": {
+          "type": "number"
+        },
+        "cachedSubtotal": {
+          "type": "number"
+        },
+        "cachedTotal": {
+          "type": "number"
+        },
+        "cachedNetPayable": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "paymentTerms": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "templateId": {
+          "type": "string",
+          "enum": ["editorial", "minimal", "creator", "classic", "nocturne", "swiss", "pastel", "sidebar"],
+          "maxLength": 32
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["slate", "cobalt", "emerald", "clay", "plum", "rose", "amber", "custom"],
+          "maxLength": 32
+        },
+        "customAccentHex": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "surfaceTone": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "sent", "paid"],
+          "maxLength": 16
+        },
+        "exportedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "invoiceNumber",
+        "issueDate",
+        "dueDate",
+        "currency",
+        "projectTitle",
+        "sender",
+        "client",
+        "bank",
+        "discountType",
+        "discountValue",
+        "taxRate",
+        "taxMode",
+        "gstRegime",
+        "tdsEnabled",
+        "tdsRate",
+        "cachedSubtotal",
+        "cachedTotal",
+        "cachedNetPayable",
+        "itemCount",
+        "notes",
+        "paymentTerms",
+        "templateId",
+        "accentColor",
+        "customAccentHex",
+        "surfaceTone",
+        "status",
+        "exportedAt",
+        "paidAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvoiceLineItem": {
+      "title": "InvoiceLineItem",
+      "description": "Individual line item belonging to a parent invoice document.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "rate": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "invoiceId",
+        "sortOrder",
+        "description",
+        "details",
+        "quantity",
+        "rate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User account root document isolated strictly to its owner."
+    },
+    "/users/{userId}/private/{settingsId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private user bank defaults, sender branding profile, and workspace preferences."
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "User-owned saved and exported invoices with payment status tracking."
+    },
+    "/users/{userId}/invoices/{invoiceId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/InvoiceLineItem" },
+      "description": "Line items subcollection for each invoice, synchronized with parent ownership."
+    }
+  }
+}
