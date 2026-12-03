@@ -1,5 +1,5 @@
-import { BookmarkPlus, Printer } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BookmarkPlus, Printer, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GuidedInvoiceWizard } from './components/GuidedInvoiceWizard';
 import { InvoicePreview } from './components/InvoicePreview';
 import { SavedInvoicesPanel } from './components/SavedInvoicesPanel';
@@ -65,6 +65,28 @@ import {
   type StorageScope,
 } from './utils/storage';
 
+function formatSyncWarning(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed?.error) detail = parsed.error;
+  } catch {
+    // plain text error
+  }
+  const lower = detail.toLowerCase();
+  if (lower.includes('quota exceeded')) {
+    return 'Daily cloud sync quota was reached. You can still build and export invoices locally.';
+  }
+  if (lower.includes('permission') || lower.includes('permission_denied')) {
+    return 'Cloud sync could not access your database (permissions check failed). Local editing and PDF export still work.';
+  }
+  if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
+    return 'Unable to reach cloud sync right now. You can continue creating and exporting invoices locally.';
+  }
+  return 'Cloud sync hit a temporary issue. You can continue working and download your invoice locally.';
+}
+
 export default function App() {
   const {
     user,
@@ -98,7 +120,7 @@ export default function App() {
   const [step, setStep] = useState<WizardStep>(1);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
   const [isReturningVisitor, setIsReturningVisitor] = useState<boolean>(() =>
     hasSeenWelcome()
   );
@@ -119,9 +141,10 @@ export default function App() {
       ? { kind: 'user', uid: user.uid }
       : { kind: 'guest' };
 
-  if (firestoreError) {
-    throw firestoreError;
-  }
+  const reportSyncError = useCallback((err: unknown) => {
+    console.error('Workspace sync issue:', err);
+    setSyncWarning(formatSyncWarning(err));
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -235,9 +258,8 @@ export default function App() {
         setScopeHydrated(true);
       } catch (err) {
         if (!cancelled) {
-          setFirestoreError(
-            err instanceof Error ? err : new Error(String(err))
-          );
+          reportSyncError(err);
+          setScopeHydrated(true);
         }
       }
     })();
@@ -246,6 +268,7 @@ export default function App() {
       user.uid,
       (remoteInvoices) => {
         if (cancelled) return;
+        setSyncWarning(null);
         const guestSavedInvoices = loadGuestSavedInvoices();
         if (
           guestSavedInvoices.length > 0 &&
@@ -270,9 +293,7 @@ export default function App() {
                 );
               })
               .catch((err) => {
-                setFirestoreError(
-                  err instanceof Error ? err : new Error(String(err))
-                );
+                reportSyncError(err);
               });
           } else {
             saveGuestInvoicesList([]);
@@ -283,7 +304,7 @@ export default function App() {
       },
       (err) => {
         if (!cancelled) {
-          setFirestoreError(err);
+          reportSyncError(err);
         }
       }
     );
@@ -292,7 +313,7 @@ export default function App() {
       cancelled = true;
       unsubscribe();
     };
-  }, [authReady, user]);
+  }, [authReady, user, reportSyncError]);
 
   const handleToggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
@@ -304,7 +325,7 @@ export default function App() {
         bank: savedBank,
         sender: savedSender,
       }).catch((err) => {
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        reportSyncError(err);
       });
     }
   };
@@ -336,9 +357,12 @@ export default function App() {
         bank: invoice.bank,
         sender: invoice.sender,
       })
-        .then(() => showToast('Bank & profile defaults saved to your account.'))
+        .then(() => {
+          setSyncWarning(null);
+          showToast('Bank & profile defaults saved to your account.');
+        })
         .catch((err) => {
-          setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+          reportSyncError(err);
         });
     } else {
       saveGuestBankDetails(invoice.bank);
@@ -362,8 +386,9 @@ export default function App() {
     if (user && user.emailVerified) {
       try {
         await saveInvoiceToFirestore(user.uid, record);
+        setSyncWarning(null);
       } catch (err) {
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        reportSyncError(err);
       }
     }
   };
@@ -460,7 +485,7 @@ export default function App() {
 
     if (user && user.emailVerified) {
       void deleteInvoiceFromFirestore(user.uid, id).catch((err) => {
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        reportSyncError(err);
       });
     }
     showToast('Invoice deleted.');
@@ -495,7 +520,7 @@ export default function App() {
 
     if (user && user.emailVerified) {
       void tagInvoiceStatusInFirestore(user.uid, id, status).catch((err) => {
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        reportSyncError(err);
       });
     }
     showToast(
@@ -646,7 +671,7 @@ export default function App() {
         bank: savedBank,
         sender: savedSender,
       }).catch((err) => {
-        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        reportSyncError(err);
       });
     } else {
       saveGuestCountryCode(code);
@@ -681,6 +706,7 @@ export default function App() {
     setView('builder');
     setStep(1);
     setIsReturningVisitor(true);
+    setSyncWarning(null);
     setHasEnteredWorkspace(false);
   };
 
@@ -724,6 +750,25 @@ export default function App() {
 
       {/* Main Split Studio */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-7">
+        {syncWarning && (
+          <div
+            role="alert"
+            className="no-print mb-5 px-4 py-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <span>{syncWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncWarning(null)}
+              aria-label="Dismiss sync notice"
+              className="p-1 rounded-md text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
           {/* Left Pane: Guided 4-Step Wizard or Saved Invoices */}
           <div className="no-print lg:col-span-5">
