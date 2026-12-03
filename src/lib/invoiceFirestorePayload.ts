@@ -46,8 +46,8 @@ export const VALID_ACCENT_COLORS: readonly AccentColorId[] = [
 export const VALID_STATUSES: readonly InvoiceStatus[] = ['draft', 'sent', 'paid'];
 
 // Firestore caps document access lookups (exists/get/existsAfter/getAfter) at 20 per writeBatch.
-// With up to 3 parent lookups per line item on update/create, 6 items per batch stays safely <= 18 lookups.
-export const MAX_ITEM_OPS_PER_BATCH = 6;
+// With up to 3 parent lookups per line item on create/update, 5 items per batch stays safely <= 15 lookups.
+export const MAX_ITEM_OPS_PER_BATCH = 5;
 
 export function sanitizeEnum<T extends string>(
   value: unknown,

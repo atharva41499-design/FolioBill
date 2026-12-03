@@ -142,10 +142,12 @@ export function subscribeUserInvoices(
   const safeUid = sanitizeId(uid, 'user');
   const colPath = `users/${safeUid}/invoices`;
   const q = query(collection(db, 'users', safeUid, 'invoices'), where('ownerId', '==', safeUid));
+  let snapshotSeq = 0;
 
   return onSnapshot(
     q,
     async (snapshot) => {
+      const seq = ++snapshotSeq;
       try {
         const invoices = await Promise.all(
           snapshot.docs.map(async (invDoc) => {
@@ -229,6 +231,7 @@ export function subscribeUserInvoices(
           })
         );
 
+        if (seq !== snapshotSeq) return;
         invoices.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         onInvoices(invoices);
       } catch (err) {
@@ -246,12 +249,53 @@ export function subscribeUserInvoices(
 }
 
 
+const inFlightInvoiceSaves = new Map<string, Promise<unknown>>();
+
+function isBatchCompatibilityError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code;
+  if (
+    code === 'permission-denied' ||
+    code === 'failed-precondition' ||
+    code === 'unimplemented'
+  ) {
+    return true;
+  }
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    msg.includes('permission') ||
+    msg.includes('failed-precondition') ||
+    msg.includes('unimplemented')
+  );
+}
+
 export async function saveInvoiceToFirestore(
   uid: string,
   invoice: InvoiceData
 ): Promise<{ skippedPaidLock?: boolean; normalizedId: string }> {
   const safeUid = sanitizeId(uid, 'user');
   const invoiceId = sanitizeId(invoice.id, 'inv');
+  const lockKey = `${safeUid}/${invoiceId}`;
+
+  const previous = inFlightInvoiceSaves.get(lockKey);
+  const run = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(
+    () => saveInvoiceToFirestoreCore(safeUid, invoiceId, invoice)
+  );
+  inFlightInvoiceSaves.set(lockKey, run);
+
+  try {
+    return await run;
+  } finally {
+    if (inFlightInvoiceSaves.get(lockKey) === run) {
+      inFlightInvoiceSaves.delete(lockKey);
+    }
+  }
+}
+
+async function saveInvoiceToFirestoreCore(
+  safeUid: string,
+  invoiceId: string,
+  invoice: InvoiceData
+): Promise<{ skippedPaidLock?: boolean; normalizedId: string }> {
   const invoicePath = `users/${safeUid}/invoices/${invoiceId}`;
   const itemsColPath = `${invoicePath}/items`;
   const invoiceRef = doc(db, 'users', safeUid, 'invoices', invoiceId);
@@ -401,6 +445,23 @@ export async function saveInvoiceToFirestore(
       }
     }
 
+    const commitItemChunk = async (chunk: BatchItemOp[]) => {
+      if (chunk.length === 0) return;
+      const itemBatch = writeBatch(db);
+      for (const op of chunk) {
+        if (op.kind === 'update') {
+          itemBatch.update(op.ref, op.data);
+        } else if (op.kind === 'set') {
+          itemBatch.set(op.ref, op.data);
+        } else {
+          itemBatch.delete(op.ref);
+        }
+      }
+      activeOperation = OperationType.WRITE;
+      activePath = itemsColPath;
+      await itemBatch.commit();
+    };
+
     const firstChunk = itemOps.slice(0, MAX_ITEM_OPS_PER_BATCH);
     const firstBatch = writeBatch(db);
 
@@ -425,29 +486,52 @@ export async function saveInvoiceToFirestore(
       }
     }
 
+    let usedSequentialFallback = false;
     activeOperation = OperationType.WRITE;
     activePath = invoicePath;
-    await firstBatch.commit();
-
-    for (
-      let offset = MAX_ITEM_OPS_PER_BATCH;
-      offset < itemOps.length;
-      offset += MAX_ITEM_OPS_PER_BATCH
-    ) {
-      const chunk = itemOps.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH);
-      const itemBatch = writeBatch(db);
-      for (const op of chunk) {
-        if (op.kind === 'update') {
-          itemBatch.update(op.ref, op.data);
-        } else if (op.kind === 'set') {
-          itemBatch.set(op.ref, op.data);
-        } else {
-          itemBatch.delete(op.ref);
-        }
+    try {
+      await firstBatch.commit();
+    } catch (batchErr) {
+      if (!isBatchCompatibilityError(batchErr) || itemOps.length === 0) {
+        throw batchErr;
       }
+      usedSequentialFallback = true;
       activeOperation = OperationType.WRITE;
-      activePath = itemsColPath;
-      await itemBatch.commit();
+      activePath = invoicePath;
+      if (isExisting) {
+        await updateDoc(invoiceRef, mutableFields);
+      } else {
+        await setDoc(invoiceRef, {
+          id: invoiceId,
+          ownerId: safeUid,
+          ...mutableFields,
+          createdAt: serverTimestamp(),
+        });
+      }
+      for (let offset = 0; offset < itemOps.length; offset += MAX_ITEM_OPS_PER_BATCH) {
+        await commitItemChunk(itemOps.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH));
+      }
+    }
+
+    if (!usedSequentialFallback && itemOps.length > MAX_ITEM_OPS_PER_BATCH) {
+      for (
+        let offset = MAX_ITEM_OPS_PER_BATCH;
+        offset < itemOps.length;
+        offset += MAX_ITEM_OPS_PER_BATCH
+      ) {
+        await commitItemChunk(itemOps.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH));
+      }
+    }
+
+    if (
+      (usedSequentialFallback && itemOps.length > 0) ||
+      itemOps.length > MAX_ITEM_OPS_PER_BATCH
+    ) {
+      activeOperation = OperationType.UPDATE;
+      activePath = invoicePath;
+      await updateDoc(invoiceRef, {
+        updatedAt: serverTimestamp(),
+      });
     }
 
     return { normalizedId: invoiceId };

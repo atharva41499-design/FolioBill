@@ -135,14 +135,34 @@ export default function App() {
 
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const migratedUidsRef = useRef<Set<string>>(new Set());
+  const pendingSavesRef = useRef<Map<string, InvoiceData>>(new Map());
+  const writeErrorActiveRef = useRef<boolean>(false);
 
   const activeScope: StorageScope =
     user && user.emailVerified
       ? { kind: 'user', uid: user.uid }
       : { kind: 'guest' };
 
+  const mergeWithPendingSaves = useCallback(
+    (remoteList: InvoiceData[]): InvoiceData[] => {
+      if (pendingSavesRef.current.size === 0) return remoteList;
+      const byId = new Map<string, InvoiceData>();
+      for (const inv of remoteList) {
+        byId.set(inv.id, inv);
+      }
+      for (const [id, pendingInv] of pendingSavesRef.current.entries()) {
+        byId.set(id, pendingInv);
+      }
+      return Array.from(byId.values()).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt)
+      );
+    },
+    []
+  );
+
   const reportSyncError = useCallback((err: unknown) => {
     console.error('Workspace sync issue:', err);
+    writeErrorActiveRef.current = true;
     setSyncWarning(formatSyncWarning(err));
   }, []);
 
@@ -212,6 +232,8 @@ export default function App() {
 
     // Clear previous scope immediately before loading this Gmail user's Firestore data
     setScopeHydrated(false);
+    pendingSavesRef.current.clear();
+    writeErrorActiveRef.current = false;
     setSavedBank(EMPTY_BANK_DETAILS);
     setSavedSender(EMPTY_SENDER_PROFILE);
     setSavedInvoices([]);
@@ -268,7 +290,9 @@ export default function App() {
       user.uid,
       (remoteInvoices) => {
         if (cancelled) return;
-        setSyncWarning(null);
+        if (!writeErrorActiveRef.current) {
+          setSyncWarning(null);
+        }
         const guestSavedInvoices = loadGuestSavedInvoices();
         if (
           guestSavedInvoices.length > 0 &&
@@ -279,7 +303,7 @@ export default function App() {
             guestSavedInvoices,
             remoteInvoices
           );
-          setSavedInvoices(merged);
+          setSavedInvoices(mergeWithPendingSaves(merged));
           if (toUpload.length > 0) {
             void Promise.all(
               toUpload.map((inv) => saveInvoiceToFirestore(user.uid, inv))
@@ -299,7 +323,7 @@ export default function App() {
             saveGuestInvoicesList([]);
           }
         } else {
-          setSavedInvoices(remoteInvoices);
+          setSavedInvoices(mergeWithPendingSaves(remoteInvoices));
         }
       },
       (err) => {
@@ -313,7 +337,7 @@ export default function App() {
       cancelled = true;
       unsubscribe();
     };
-  }, [authReady, user, reportSyncError]);
+  }, [authReady, user, reportSyncError, mergeWithPendingSaves]);
 
   const handleToggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
@@ -371,7 +395,8 @@ export default function App() {
     }
   };
 
-  const persistInvoiceRecord = async (record: InvoiceData): Promise<void> => {
+  const persistInvoiceRecord = async (record: InvoiceData): Promise<boolean> => {
+    const previousRecord = savedInvoices.find((item) => item.id === record.id);
     setSavedInvoices((prev) => {
       const exists = prev.some((item) => item.id === record.id);
       const next = exists
@@ -384,13 +409,35 @@ export default function App() {
     });
 
     if (user && user.emailVerified) {
+      pendingSavesRef.current.set(record.id, record);
       try {
-        await saveInvoiceToFirestore(user.uid, record);
+        const res = await saveInvoiceToFirestore(user.uid, record);
+        pendingSavesRef.current.delete(record.id);
+        if (res.skippedPaidLock) {
+          if (previousRecord) {
+            setSavedInvoices((prev) =>
+              prev.map((item) => (item.id === record.id ? previousRecord! : item))
+            );
+          }
+          showToast('Paid invoices are locked — duplicate to create a new revision.');
+          return false;
+        }
+        writeErrorActiveRef.current = false;
         setSyncWarning(null);
+        return true;
       } catch (err) {
+        pendingSavesRef.current.delete(record.id);
+        setSavedInvoices((prev) =>
+          previousRecord
+            ? prev.map((item) => (item.id === record.id ? previousRecord! : item))
+            : prev.filter((item) => item.id !== record.id)
+        );
         reportSyncError(err);
+        return false;
       }
     }
+
+    return true;
   };
 
   const handleCreateBlank = () => {
@@ -445,8 +492,12 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     setInvoice(stamped);
-    void persistInvoiceRecord(stamped).then(() => {
-      showToast(`Saved ${stamped.invoiceNumber || 'invoice'}.`);
+    void persistInvoiceRecord(stamped).then((ok) => {
+      if (ok) {
+        showToast(`Saved ${stamped.invoiceNumber || 'invoice'}.`);
+      } else {
+        showToast('Could not save invoice to cloud — check sync notice above.');
+      }
     });
   };
 
@@ -706,6 +757,8 @@ export default function App() {
     setView('builder');
     setStep(1);
     setIsReturningVisitor(true);
+    pendingSavesRef.current.clear();
+    writeErrorActiveRef.current = false;
     setSyncWarning(null);
     setHasEnteredWorkspace(false);
   };
@@ -761,7 +814,10 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => setSyncWarning(null)}
+              onClick={() => {
+                writeErrorActiveRef.current = false;
+                setSyncWarning(null);
+              }}
               aria-label="Dismiss sync notice"
               className="p-1 rounded-md text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer shrink-0"
             >

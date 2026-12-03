@@ -10,7 +10,7 @@ service cloud.firestore {
 
     // --- Reusable Hardened Primitives ---
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -287,7 +287,7 @@ service cloud.firestore {
             && isValidLineItem(incoming(), userId, invoiceId, itemId)
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time
-            && parentInvoiceOwnedAfter(userId, invoiceId);
+            && (parentInvoiceOwned(userId, invoiceId) || parentInvoiceOwnedAfter(userId, invoiceId));
           allow update: if isVerifiedOwner(userId)
             && isValidId(userId)
             && isValidId(invoiceId)

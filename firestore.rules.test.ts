@@ -515,18 +515,27 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
         }
 
         if (op.type === 'create') {
-          lookupCount += 2; // existsAfter + getAfter
+          const parentBefore = store.get(parentPath);
+          const parentBeforeOwned = Boolean(parentBefore && parentBefore.ownerId === auth?.uid);
+          const parentAfter = staged.get(parentPath);
+          const parentAfterOwned = Boolean(parentAfter && parentAfter.ownerId === auth?.uid);
+          // firestore.rules short-circuits:
+          // - parentInvoiceOwned(userId, invoiceId): exists(1) + get(1) when present
+          // - || parentInvoiceOwnedAfter(userId, invoiceId): existsAfter(1) + getAfter(1) when not in store
+          lookupCount += parentBeforeOwned ? 2 : parentBefore ? 4 : 3;
           if (lookupCount > 20) {
             return { allowed: false, reason: 'Exceeded 20 batch lookup limit', lookupCount };
           }
-          const parentAfter = staged.get(parentPath);
           if (
             incoming.createdAt !== SERVER_TIME ||
             incoming.updatedAt !== SERVER_TIME ||
-            !parentAfter ||
-            parentAfter.ownerId !== auth?.uid
+            (!parentBeforeOwned && !parentAfterOwned)
           ) {
-            return { allowed: false, reason: 'Failed parentInvoiceOwnedAfter on item create', lookupCount };
+            return {
+              allowed: false,
+              reason: 'Failed parentInvoiceOwned || parentInvoiceOwnedAfter on item create',
+              lookupCount,
+            };
           }
         } else {
           if (!existing) {
@@ -795,6 +804,65 @@ test('1b. Chunked batches keep multi-item invoices (e.g. 14 items) safely within
     );
     assert.equal(res.allowed, true, res.reason);
     assert.ok(res.lookupCount <= 20);
+  }
+});
+
+test('1c. Sequential fallback (create parent invoice first, then items in <=5 chunks) stays within 20-lookup cap', () => {
+  const uidA = 'HbK3vtA6AaTq3a896qPmgKFHLY83';
+  const authA: MockAuth = { uid: uidA, token: { email_verified: true } };
+  const sim = createRulesSimulator();
+
+  const inv = createBlankInvoice();
+  inv.items = Array.from({ length: 7 }, (_, idx) => ({
+    id: `seq_item_${idx + 1}`,
+    description: `Line ${idx + 1}`,
+    details: 'Fallback check',
+    quantity: 1,
+    rate: 250,
+  }));
+
+  const invoiceId = sanitizeId(inv.id, 'inv');
+  const { mutableFieldsWithoutTimestamp, sanitizedItems } =
+    buildSanitizedInvoicePayload(inv);
+
+  const parentRes = sim.commitBatch(authA, [
+    {
+      type: 'create',
+      path: `users/${uidA}/invoices/${invoiceId}`,
+      data: {
+        id: invoiceId,
+        ownerId: uidA,
+        ...mutableFieldsWithoutTimestamp,
+        createdAt: SERVER_TIME,
+        updatedAt: SERVER_TIME,
+      },
+    },
+  ]);
+  assert.equal(parentRes.allowed, true, parentRes.reason);
+
+  for (let offset = 0; offset < sanitizedItems.length; offset += MAX_ITEM_OPS_PER_BATCH) {
+    const chunk = sanitizedItems.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH);
+    const chunkRes = sim.commitBatch(
+      authA,
+      chunk.map((item) => ({
+        type: 'create' as const,
+        path: `users/${uidA}/invoices/${invoiceId}/items/${item.itemId}`,
+        data: {
+          id: item.itemId,
+          ownerId: uidA,
+          invoiceId,
+          sortOrder: item.sortOrder,
+          description: item.description,
+          details: item.details,
+          quantity: item.quantity,
+          rate: item.rate,
+          createdAt: SERVER_TIME,
+          updatedAt: SERVER_TIME,
+        },
+      }))
+    );
+    assert.equal(chunkRes.allowed, true, chunkRes.reason);
+    assert.ok(chunkRes.lookupCount <= 20);
   }
 });
 
