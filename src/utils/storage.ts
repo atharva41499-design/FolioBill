@@ -158,13 +158,56 @@ export function hasMeaningfulDraftContent(invoice: InvoiceData): boolean {
   );
 }
 
+const VALID_CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD'] as const;
+const VALID_TEMPLATES = [
+  'editorial',
+  'minimal',
+  'creator',
+  'classic',
+  'nocturne',
+  'swiss',
+  'pastel',
+  'sidebar',
+] as const;
+const VALID_ACCENT_COLORS = [
+  'slate',
+  'cobalt',
+  'emerald',
+  'clay',
+  'plum',
+  'rose',
+  'amber',
+  'custom',
+] as const;
+const VALID_STATUSES = ['draft', 'sent', 'paid'] as const;
+
+function pickValid<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T
+): T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback;
+}
+
 export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
+  const bankMerged = { ...EMPTY_BANK_DETAILS, ...(raw.bank || {}) };
+  const normalizedBank: BankDetails = {
+    ...bankMerged,
+    qrMode:
+      bankMerged.qrMode === 'upload' || bankMerged.qrMode === 'none'
+        ? bankMerged.qrMode
+        : 'auto',
+    qrCodeDataUrl: typeof bankMerged.qrCodeDataUrl === 'string' ? bankMerged.qrCodeDataUrl : '',
+  };
+
   return {
     id: raw.id || `inv_${Date.now()}`,
     invoiceNumber: raw.invoiceNumber ?? 'INV-001',
     issueDate: raw.issueDate ?? '',
     dueDate: raw.dueDate ?? '',
-    currency: raw.currency ?? 'USD',
+    currency: pickValid(raw.currency, VALID_CURRENCIES, 'USD'),
     projectTitle: raw.projectTitle ?? '',
     sender: { ...EMPTY_SENDER_PROFILE, ...(raw.sender || {}) },
     client: {
@@ -174,25 +217,28 @@ export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
       phone: raw.client?.phone ?? '',
       address: raw.client?.address ?? '',
     },
-    bank: { ...EMPTY_BANK_DETAILS, ...(raw.bank || {}) },
+    bank: normalizedBank,
     items:
       Array.isArray(raw.items) && raw.items.length > 0
         ? raw.items
         : [{ id: 'item_1', description: '', details: '', quantity: 1, rate: 0 }],
-    discountType: raw.discountType ?? 'percent',
-    discountValue: typeof raw.discountValue === 'number' ? raw.discountValue : 0,
-    taxRate: typeof raw.taxRate === 'number' ? raw.taxRate : 0,
+    discountType: raw.discountType === 'fixed' ? 'fixed' : 'percent',
+    discountValue: typeof raw.discountValue === 'number' && Number.isFinite(raw.discountValue) ? raw.discountValue : 0,
+    taxRate: typeof raw.taxRate === 'number' && Number.isFinite(raw.taxRate) ? raw.taxRate : 0,
     taxMode: raw.taxMode === 'gst' ? 'gst' : 'simple',
     gstRegime: raw.gstRegime === 'igst' ? 'igst' : 'cgst_sgst',
     tdsEnabled: Boolean(raw.tdsEnabled),
-    tdsRate: typeof raw.tdsRate === 'number' ? raw.tdsRate : 10,
+    tdsRate: typeof raw.tdsRate === 'number' && Number.isFinite(raw.tdsRate) ? raw.tdsRate : 10,
     notes: raw.notes ?? '',
     paymentTerms: raw.paymentTerms ?? '',
-    templateId: raw.templateId ?? 'editorial',
-    accentColor: raw.accentColor ?? 'cobalt',
-    customAccentHex: raw.customAccentHex ?? '#1D4ED8',
-    surfaceTone: raw.surfaceTone ?? 'light',
-    status: raw.status ?? 'draft',
+    templateId: pickValid(raw.templateId, VALID_TEMPLATES, 'editorial'),
+    accentColor: pickValid(raw.accentColor, VALID_ACCENT_COLORS, 'cobalt'),
+    customAccentHex:
+      typeof raw.customAccentHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.customAccentHex.trim())
+        ? raw.customAccentHex.trim().toUpperCase()
+        : '#1D4ED8',
+    surfaceTone: raw.surfaceTone === 'dark' ? 'dark' : 'light',
+    status: pickValid(raw.status, VALID_STATUSES, 'draft'),
     exportedAt: raw.exportedAt ?? '',
     paidAt: raw.paidAt ?? '',
     updatedAt: raw.updatedAt ?? new Date().toISOString(),

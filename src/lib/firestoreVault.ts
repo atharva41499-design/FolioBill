@@ -23,65 +23,19 @@ import type {
   ThemeMode,
 } from '../types/invoice';
 import { normalizeHexColor } from '../utils/colorPalette';
-import { calculateInvoiceTotals } from '../utils/invoiceMath';
 import { OperationType, db, handleFirestoreError } from './firebase';
+import {
+  MAX_ITEM_OPS_PER_BATCH,
+  VALID_STATUSES,
+  buildSanitizedInvoicePayload,
+  clamp,
+  sanitizeBank,
+  sanitizeEnum,
+  sanitizeId,
+  sanitizeSender,
+} from './invoiceFirestorePayload';
 
-function sanitizeId(raw: string, fallbackPrefix = 'id'): string {
-  const cleaned = String(raw || '')
-    .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .slice(0, 120);
-  return cleaned || `${fallbackPrefix}_${Date.now()}`;
-}
-
-function clamp(value: unknown, maxLength: number): string {
-  return String(value ?? '').slice(0, maxLength);
-}
-
-function clampNumber(value: unknown, min = 0, max = 1_000_000_000): number {
-  const num = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(num)) return min;
-  return Math.max(min, Math.min(max, num));
-}
-
-function sanitizeBank(bank: BankDetails) {
-  const rawQr = String(bank.qrCodeDataUrl ?? '');
-  return {
-    accountHolder: clamp(bank.accountHolder, 160),
-    bankName: clamp(bank.bankName, 160),
-    accountNumber: clamp(bank.accountNumber, 80),
-    routingCode: clamp(bank.routingCode, 64),
-    accountType: clamp(bank.accountType, 64),
-    upiOrHandle: clamp(bank.upiOrHandle, 160),
-    bankBranchOrAddress: clamp(bank.bankBranchOrAddress, 240),
-    qrMode:
-      bank.qrMode === 'upload' || bank.qrMode === 'none' ? bank.qrMode : 'auto',
-    qrCodeDataUrl: rawQr.length <= 160_000 ? rawQr : '',
-  };
-}
-
-function sanitizeSender(sender: SenderProfile) {
-  const rawLogo = String(sender.logoDataUrl ?? '');
-  return {
-    businessName: clamp(sender.businessName, 160),
-    tagline: clamp(sender.tagline, 200),
-    email: clamp(sender.email, 200),
-    phone: clamp(sender.phone, 64),
-    address: clamp(sender.address, 300),
-    taxId: clamp(sender.taxId, 80),
-    websiteOrSocial: clamp(sender.websiteOrSocial, 160),
-    logoDataUrl: rawLogo.length <= 160_000 ? rawLogo : '',
-  };
-}
-
-function sanitizeClient(client: InvoiceData['client']) {
-  return {
-    name: clamp(client.name, 160),
-    company: clamp(client.company, 160),
-    email: clamp(client.email, 200),
-    phone: clamp(client.phone, 64),
-    address: clamp(client.address, 300),
-  };
-}
+export { MAX_ITEM_OPS_PER_BATCH, buildSanitizedInvoicePayload, sanitizeId };
 
 export interface UserSettingsPayload {
   defaultCountryCode: string;
@@ -291,6 +245,7 @@ export function subscribeUserInvoices(
   );
 }
 
+
 export async function saveInvoiceToFirestore(
   uid: string,
   invoice: InvoiceData
@@ -298,137 +253,206 @@ export async function saveInvoiceToFirestore(
   const safeUid = sanitizeId(uid, 'user');
   const invoiceId = sanitizeId(invoice.id, 'inv');
   const invoicePath = `users/${safeUid}/invoices/${invoiceId}`;
+  const itemsColPath = `${invoicePath}/items`;
   const invoiceRef = doc(db, 'users', safeUid, 'invoices', invoiceId);
   const itemsColRef = collection(db, 'users', safeUid, 'invoices', invoiceId, 'items');
 
-  const trimmedItems = invoice.items.slice(0, 200);
-  const totals = calculateInvoiceTotals(
-    trimmedItems,
-    invoice.discountType,
-    invoice.discountValue,
-    invoice.taxRate,
-    {
-      taxMode: invoice.taxMode,
-      gstRegime: invoice.gstRegime,
-      tdsEnabled: invoice.tdsEnabled,
-      tdsRate: invoice.tdsRate,
-    }
-  );
+  const { mutableFieldsWithoutTimestamp, sanitizedItems } =
+    buildSanitizedInvoicePayload(invoice);
 
   const mutableFields = {
-    invoiceNumber: clamp(invoice.invoiceNumber, 64),
-    issueDate: clamp(invoice.issueDate, 32),
-    dueDate: clamp(invoice.dueDate, 32),
-    currency: invoice.currency,
-    projectTitle: clamp(invoice.projectTitle, 200),
-    sender: sanitizeSender(invoice.sender),
-    client: sanitizeClient(invoice.client),
-    bank: sanitizeBank(invoice.bank),
-    discountType: invoice.discountType === 'fixed' ? 'fixed' : 'percent',
-    discountValue: clampNumber(invoice.discountValue, 0),
-    taxRate: clampNumber(invoice.taxRate, 0, 100),
-    taxMode: invoice.taxMode === 'gst' ? 'gst' : 'simple',
-    gstRegime: invoice.gstRegime === 'igst' ? 'igst' : 'cgst_sgst',
-    tdsEnabled: Boolean(invoice.tdsEnabled),
-    tdsRate: clampNumber(invoice.tdsRate, 0, 100),
-    cachedSubtotal: clampNumber(totals.subtotal, 0),
-    cachedTotal: clampNumber(totals.total, 0),
-    cachedNetPayable: clampNumber(totals.netPayable, 0),
-    itemCount: trimmedItems.length,
-    notes: clamp(invoice.notes, 2000),
-    paymentTerms: clamp(invoice.paymentTerms, 400),
-    templateId: invoice.templateId,
-    accentColor: invoice.accentColor,
-    customAccentHex: normalizeHexColor(invoice.customAccentHex, '#1D4ED8'),
-    surfaceTone: invoice.surfaceTone === 'dark' ? 'dark' : 'light',
-    status: invoice.status,
-    exportedAt: clamp(invoice.exportedAt || '', 64),
-    paidAt: clamp(invoice.paidAt || '', 64),
+    ...mutableFieldsWithoutTimestamp,
     updatedAt: serverTimestamp(),
   };
 
+  let activeOperation: OperationType = OperationType.GET;
+  let activePath = invoicePath;
+
   try {
     const existingSnap = await getDoc(invoiceRef);
-    const batch = writeBatch(db);
 
-    if (existingSnap.exists()) {
+    type BatchItemOp =
+      | {
+          kind: 'update';
+          ref: ReturnType<typeof doc>;
+          data: {
+            sortOrder: number;
+            description: string;
+            details: string;
+            quantity: number;
+            rate: number;
+            updatedAt: ReturnType<typeof serverTimestamp>;
+          };
+        }
+      | {
+          kind: 'set';
+          ref: ReturnType<typeof doc>;
+          data: {
+            id: string;
+            ownerId: string;
+            invoiceId: string;
+            sortOrder: number;
+            description: string;
+            details: string;
+            quantity: number;
+            rate: number;
+            createdAt: ReturnType<typeof serverTimestamp>;
+            updatedAt: ReturnType<typeof serverTimestamp>;
+          };
+        }
+      | {
+          kind: 'delete';
+          ref: ReturnType<typeof doc>;
+        };
+
+    const itemOps: BatchItemOp[] = [];
+    const isExisting = existingSnap.exists();
+
+    if (isExisting) {
       if (existingSnap.data().status === 'paid') {
         return { skippedPaidLock: true, normalizedId: invoiceId };
       }
 
-      batch.update(invoiceRef, mutableFields);
-
+      activeOperation = OperationType.LIST;
+      activePath = itemsColPath;
       const existingItemsSnap = await getDocs(
         query(itemsColRef, where('ownerId', '==', safeUid))
       );
       const existingIds = new Set(existingItemsSnap.docs.map((d) => d.id));
       const seenItemIds = new Set<string>();
 
-      trimmedItems.forEach((item, index) => {
-        const itemId = sanitizeId(item.id, `item_${index + 1}`);
-        seenItemIds.add(itemId);
-        const itemRef = doc(db, 'users', safeUid, 'invoices', invoiceId, 'items', itemId);
+      for (const item of sanitizedItems) {
+        seenItemIds.add(item.itemId);
+        const itemRef = doc(
+          db,
+          'users',
+          safeUid,
+          'invoices',
+          invoiceId,
+          'items',
+          item.itemId
+        );
 
-        if (existingIds.has(itemId)) {
-          batch.update(itemRef, {
-            sortOrder: index,
-            description: clamp(item.description, 300),
-            details: clamp(item.details, 600),
-            quantity: clampNumber(item.quantity, 0),
-            rate: clampNumber(item.rate, 0),
-            updatedAt: serverTimestamp(),
+        if (existingIds.has(item.itemId)) {
+          itemOps.push({
+            kind: 'update',
+            ref: itemRef,
+            data: {
+              sortOrder: item.sortOrder,
+              description: item.description,
+              details: item.details,
+              quantity: item.quantity,
+              rate: item.rate,
+              updatedAt: serverTimestamp(),
+            },
           });
         } else {
-          batch.set(itemRef, {
-            id: itemId,
-            ownerId: safeUid,
-            invoiceId,
-            sortOrder: index,
-            description: clamp(item.description, 300),
-            details: clamp(item.details, 600),
-            quantity: clampNumber(item.quantity, 0),
-            rate: clampNumber(item.rate, 0),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+          itemOps.push({
+            kind: 'set',
+            ref: itemRef,
+            data: {
+              id: item.itemId,
+              ownerId: safeUid,
+              invoiceId,
+              sortOrder: item.sortOrder,
+              description: item.description,
+              details: item.details,
+              quantity: item.quantity,
+              rate: item.rate,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
           });
         }
-      });
+      }
 
       existingItemsSnap.docs.forEach((oldDoc) => {
         if (!seenItemIds.has(oldDoc.id)) {
-          batch.delete(oldDoc.ref);
+          itemOps.push({ kind: 'delete', ref: oldDoc.ref });
         }
       });
     } else {
-      batch.set(invoiceRef, {
+      for (const item of sanitizedItems) {
+        const itemRef = doc(
+          db,
+          'users',
+          safeUid,
+          'invoices',
+          invoiceId,
+          'items',
+          item.itemId
+        );
+        itemOps.push({
+          kind: 'set',
+          ref: itemRef,
+          data: {
+            id: item.itemId,
+            ownerId: safeUid,
+            invoiceId,
+            sortOrder: item.sortOrder,
+            description: item.description,
+            details: item.details,
+            quantity: item.quantity,
+            rate: item.rate,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    const firstChunk = itemOps.slice(0, MAX_ITEM_OPS_PER_BATCH);
+    const firstBatch = writeBatch(db);
+
+    if (isExisting) {
+      firstBatch.update(invoiceRef, mutableFields);
+    } else {
+      firstBatch.set(invoiceRef, {
         id: invoiceId,
         ownerId: safeUid,
         ...mutableFields,
         createdAt: serverTimestamp(),
       });
-
-      trimmedItems.forEach((item, index) => {
-        const itemId = sanitizeId(item.id, `item_${index + 1}`);
-        const itemRef = doc(db, 'users', safeUid, 'invoices', invoiceId, 'items', itemId);
-        batch.set(itemRef, {
-          id: itemId,
-          ownerId: safeUid,
-          invoiceId,
-          sortOrder: index,
-          description: clamp(item.description, 300),
-          details: clamp(item.details, 600),
-          quantity: clampNumber(item.quantity, 0),
-          rate: clampNumber(item.rate, 0),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      });
     }
 
-    await batch.commit();
+    for (const op of firstChunk) {
+      if (op.kind === 'update') {
+        firstBatch.update(op.ref, op.data);
+      } else if (op.kind === 'set') {
+        firstBatch.set(op.ref, op.data);
+      } else {
+        firstBatch.delete(op.ref);
+      }
+    }
+
+    activeOperation = OperationType.WRITE;
+    activePath = invoicePath;
+    await firstBatch.commit();
+
+    for (
+      let offset = MAX_ITEM_OPS_PER_BATCH;
+      offset < itemOps.length;
+      offset += MAX_ITEM_OPS_PER_BATCH
+    ) {
+      const chunk = itemOps.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH);
+      const itemBatch = writeBatch(db);
+      for (const op of chunk) {
+        if (op.kind === 'update') {
+          itemBatch.update(op.ref, op.data);
+        } else if (op.kind === 'set') {
+          itemBatch.set(op.ref, op.data);
+        } else {
+          itemBatch.delete(op.ref);
+        }
+      }
+      activeOperation = OperationType.WRITE;
+      activePath = itemsColPath;
+      await itemBatch.commit();
+    }
+
     return { normalizedId: invoiceId };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, invoicePath);
+    handleFirestoreError(error, activeOperation, activePath);
   }
 }
 
@@ -439,13 +463,14 @@ export async function tagInvoiceStatusInFirestore(
 ): Promise<void> {
   const safeUid = sanitizeId(uid, 'user');
   const safeInvoiceId = sanitizeId(invoiceId, 'inv');
+  const safeStatus = sanitizeEnum(status, VALID_STATUSES, 'draft');
   const path = `users/${safeUid}/invoices/${safeInvoiceId}`;
   const ref = doc(db, 'users', safeUid, 'invoices', safeInvoiceId);
 
   try {
     await updateDoc(ref, {
-      status,
-      paidAt: status === 'paid' ? new Date().toISOString() : '',
+      status: safeStatus,
+      paidAt: safeStatus === 'paid' ? new Date().toISOString() : '',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -460,18 +485,44 @@ export async function deleteInvoiceFromFirestore(
   const safeUid = sanitizeId(uid, 'user');
   const safeInvoiceId = sanitizeId(invoiceId, 'inv');
   const path = `users/${safeUid}/invoices/${safeInvoiceId}`;
+  const itemsPath = `${path}/items`;
   const invoiceRef = doc(db, 'users', safeUid, 'invoices', safeInvoiceId);
   const itemsColRef = collection(db, 'users', safeUid, 'invoices', safeInvoiceId, 'items');
+
+  let activeOperation: OperationType = OperationType.LIST;
+  let activePath = itemsPath;
 
   try {
     const itemsSnap = await getDocs(
       query(itemsColRef, where('ownerId', '==', safeUid))
     );
-    const batch = writeBatch(db);
-    itemsSnap.docs.forEach((d) => batch.delete(d.ref));
-    batch.delete(invoiceRef);
-    await batch.commit();
+    const itemRefs = itemsSnap.docs.map((d) => d.ref);
+
+    if (itemRefs.length <= MAX_ITEM_OPS_PER_BATCH) {
+      const batch = writeBatch(db);
+      itemRefs.forEach((ref) => batch.delete(ref));
+      batch.delete(invoiceRef);
+      activeOperation = OperationType.DELETE;
+      activePath = path;
+      await batch.commit();
+      return;
+    }
+
+    for (let i = 0; i < itemRefs.length; i += MAX_ITEM_OPS_PER_BATCH) {
+      const chunk = itemRefs.slice(i, i + MAX_ITEM_OPS_PER_BATCH);
+      const isLastChunk = i + MAX_ITEM_OPS_PER_BATCH >= itemRefs.length;
+      const batch = writeBatch(db);
+      chunk.forEach((ref) => batch.delete(ref));
+      if (isLastChunk) {
+        batch.delete(invoiceRef);
+        activePath = path;
+      } else {
+        activePath = itemsPath;
+      }
+      activeOperation = OperationType.DELETE;
+      await batch.commit();
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, activeOperation, activePath);
   }
 }

@@ -184,10 +184,14 @@ service cloud.firestore {
     }
 
     function parentInvoiceOwnedAfter(userId, invoiceId) {
-      return (exists(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId))
-          && get(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.ownerId == request.auth.uid)
-        || (existsAfter(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId))
-          && getAfter(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.ownerId == request.auth.uid);
+      return existsAfter(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentInvoiceEditable(userId, invoiceId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId))
+        && get(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+        && get(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.status != 'paid';
     }
 
     // --- User Root Record (PII Isolated to Owner) ---
@@ -294,8 +298,7 @@ service cloud.firestore {
             && incoming().invoiceId == existing().invoiceId
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && parentInvoiceOwned(userId, invoiceId)
-            && get(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.status != 'paid'
+            && parentInvoiceEditable(userId, invoiceId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'description', 'details', 'quantity', 'rate', 'updatedAt']);
           allow delete: if isVerifiedOwner(userId)
             && isValidId(userId)
