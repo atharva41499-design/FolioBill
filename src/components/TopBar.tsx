@@ -134,7 +134,7 @@ export function TopBar({
           {user ? (
             <div className="flex items-center gap-2 pl-2 pr-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90">
               <span className="hidden sm:inline text-xs font-medium text-slate-700 dark:text-slate-200 max-w-[140px] truncate">
-                {user.displayName || user.email}
+                {user.displayName || user.email || 'Signed in'}
               </span>
               <button
                 type="button"

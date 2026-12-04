@@ -1,15 +1,29 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { GoogleAuthProvider, OAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+export const GOOGLE_WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/gmail.compose',
+] as const;
+
 const app = initializeApp(firebaseConfig);
 
-// CRITICAL: Always pass firestoreDatabaseId from firebase-applet-config.json
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// CRITICAL: Always pass firestoreDatabaseId from firebase-applet-config.json when defined
+const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const configuredDatabaseId = configuredDbId || '(default)';
+export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+for (const scope of GOOGLE_WORKSPACE_SCOPES) {
+  googleProvider.addScope(scope);
+}
+
+export const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
 
 export enum OperationType {
   CREATE = 'create',

@@ -278,7 +278,7 @@ export function SettledWelcomeScreen({
             }}
             className="flex-1 min-h-[46px] px-5 py-2.5 rounded-lg bg-transparent border border-[#CFC6B8] text-[#1C1B19] text-sm font-medium tracking-[-0.01em] hover:border-[#9A744B] hover:bg-[#F3EEE5] active:scale-[0.985] disabled:opacity-60 transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#9A744B] focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF7F2]"
           >
-            Continue as guest
+            Continue on device
           </button>
         </div>
 

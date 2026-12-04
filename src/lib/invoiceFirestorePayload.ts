@@ -66,8 +66,33 @@ export function sanitizeId(raw: string, fallbackPrefix = 'id'): string {
   return cleaned || `${fallbackPrefix}_${Date.now()}`;
 }
 
-export function clamp(value: unknown, maxLength: number): string {
-  return String(value ?? '').slice(0, maxLength);
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+export function clamp(value: unknown, maxBytes: number): string {
+  const str = String(value ?? '');
+  if (!utf8Encoder) return str.slice(0, maxBytes);
+  if (str.length * 3 <= maxBytes) return str;
+  if (utf8Encoder.encode(str).length <= maxBytes) return str;
+
+  // Binary search / trim safely at code-point boundary so UTF-8 bytes <= maxBytes
+  const chars = Array.from(str);
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = chars.slice(0, mid).join('');
+    if (utf8Encoder.encode(candidate).length <= maxBytes) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return chars.slice(0, low).join('');
+}
+
+function utf8ByteLength(value: string): number {
+  if (!utf8Encoder) return value.length;
+  return utf8Encoder.encode(value).length;
 }
 
 export function clampNumber(value: unknown, min = 0, max = 1_000_000_000): number {
@@ -89,7 +114,8 @@ export function sanitizeBank(bank: Partial<BankDetails> | undefined) {
     bankBranchOrAddress: clamp(safe.bankBranchOrAddress, 240),
     qrMode:
       safe.qrMode === 'upload' || safe.qrMode === 'none' ? safe.qrMode : ('auto' as const),
-    qrCodeDataUrl: rawQr.length <= 160_000 ? rawQr : '',
+    qrCodeDataUrl:
+      rawQr.length <= 160_000 && utf8ByteLength(rawQr) <= 160_000 ? rawQr : '',
   };
 }
 
@@ -104,7 +130,8 @@ export function sanitizeSender(sender: Partial<SenderProfile> | undefined) {
     address: clamp(safe.address, 300),
     taxId: clamp(safe.taxId, 80),
     websiteOrSocial: clamp(safe.websiteOrSocial, 160),
-    logoDataUrl: rawLogo.length <= 160_000 ? rawLogo : '',
+    logoDataUrl:
+      rawLogo.length <= 160_000 && utf8ByteLength(rawLogo) <= 160_000 ? rawLogo : '',
   };
 }
 

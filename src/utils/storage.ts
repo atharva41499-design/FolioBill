@@ -417,4 +417,120 @@ export function mergeGuestInvoicesWithRemote(
   return { toUpload, merged };
 }
 
+function deviceInvoicesKey(uid: string): string {
+  return `settled.deviceSaved.${uid}.invoices.v1`;
+}
+
+function deviceUnsyncedKey(uid: string): string {
+  return `settled.deviceSaved.${uid}.unsynced.v1`;
+}
+
+export function loadDeviceSavedInvoicesForUser(uid: string): InvoiceData[] {
+  const list = safeReadJson<Partial<InvoiceData>[]>(
+    getLocalStorage(),
+    deviceInvoicesKey(uid),
+    []
+  );
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(normalizeLoadedInvoice)
+    .filter((inv) => !isSampleInvoiceId(inv.id));
+}
+
+export function saveDeviceSavedInvoicesForUser(
+  uid: string,
+  invoices: InvoiceData[]
+): void {
+  const filtered = invoices.filter((inv) => !isSampleInvoiceId(inv.id));
+  safeWriteJson(getLocalStorage(), deviceInvoicesKey(uid), filtered);
+}
+
+export function loadUnsyncedInvoiceIds(uid: string): string[] {
+  const ids = safeReadJson<string[]>(
+    getLocalStorage(),
+    deviceUnsyncedKey(uid),
+    []
+  );
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+}
+
+export function saveUnsyncedInvoiceIds(uid: string, ids: string[]): void {
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  safeWriteJson(getLocalStorage(), deviceUnsyncedKey(uid), unique);
+}
+
+/**
+ * Merges remote Firestore invoices with locally cached / unsynced device invoices
+ * so local saves are never lost if cloud sync fails or lags.
+ */
+export function mergeDeviceAndRemoteInvoices(
+  deviceInvoices: InvoiceData[],
+  remoteInvoices: InvoiceData[],
+  unsyncedIds: string[]
+): InvoiceData[] {
+  const unsyncedSet = new Set(unsyncedIds);
+  const byId = new Map<string, InvoiceData>();
+
+  for (const inv of remoteInvoices) {
+    byId.set(inv.id, inv);
+  }
+  for (const localInv of deviceInvoices) {
+    if (isSampleInvoiceId(localInv.id)) continue;
+    const remoteInv = byId.get(localInv.id);
+    if (!remoteInv || unsyncedSet.has(localInv.id) || localInv.updatedAt > remoteInv.updatedAt) {
+      byId.set(localInv.id, localInv);
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt)
+  );
+}
+
+export interface SettledBackupPayload {
+  app: 'settled';
+  version: 1;
+  exportedAt: string;
+  bank?: BankDetails;
+  sender?: SenderProfile;
+  invoices: InvoiceData[];
+}
+
+export function serializeInvoicesBackup(params: {
+  invoices: InvoiceData[];
+  bank?: BankDetails;
+  sender?: SenderProfile;
+}): string {
+  const payload: SettledBackupPayload = {
+    app: 'settled',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    bank: params.bank,
+    sender: params.sender,
+    invoices: params.invoices.filter((inv) => !isSampleInvoiceId(inv.id)),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseInvoicesBackup(rawText: string): {
+  invoices: InvoiceData[];
+  bank?: BankDetails;
+  sender?: SenderProfile;
+} {
+  const parsed = JSON.parse(rawText) as Partial<SettledBackupPayload> & {
+    invoices?: Partial<InvoiceData>[];
+  };
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.invoices)) {
+    throw new Error('This file is not a valid Settled invoice backup.');
+  }
+  const invoices = parsed.invoices
+    .map(normalizeLoadedInvoice)
+    .filter((inv) => !isSampleInvoiceId(inv.id));
+
+  return {
+    invoices,
+    bank: parsed.bank ? { ...EMPTY_BANK_DETAILS, ...parsed.bank } : undefined,
+    sender: parsed.sender ? { ...EMPTY_SENDER_PROFILE, ...parsed.sender } : undefined,
+  };
+}
 

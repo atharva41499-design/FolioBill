@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -23,7 +24,13 @@ import type {
   ThemeMode,
 } from '../types/invoice';
 import { normalizeHexColor } from '../utils/colorPalette';
-import { OperationType, db, handleFirestoreError } from './firebase';
+import {
+  OperationType,
+  auth,
+  configuredDatabaseId,
+  db,
+  handleFirestoreError,
+} from './firebase';
 import {
   MAX_ITEM_OPS_PER_BATCH,
   VALID_STATUSES,
@@ -492,24 +499,45 @@ async function saveInvoiceToFirestoreCore(
     try {
       await firstBatch.commit();
     } catch (batchErr) {
-      if (!isBatchCompatibilityError(batchErr) || itemOps.length === 0) {
+      if (!isBatchCompatibilityError(batchErr)) {
         throw batchErr;
       }
       usedSequentialFallback = true;
-      activeOperation = OperationType.WRITE;
+      activeOperation = isExisting ? OperationType.UPDATE : OperationType.CREATE;
       activePath = invoicePath;
       if (isExisting) {
-        await updateDoc(invoiceRef, mutableFields);
+        await updateDoc(invoiceRef, {
+          ...mutableFieldsWithoutTimestamp,
+          updatedAt: serverTimestamp(),
+        });
       } else {
         await setDoc(invoiceRef, {
           id: invoiceId,
           ownerId: safeUid,
-          ...mutableFields,
+          ...mutableFieldsWithoutTimestamp,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         });
       }
-      for (let offset = 0; offset < itemOps.length; offset += MAX_ITEM_OPS_PER_BATCH) {
-        await commitItemChunk(itemOps.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH));
+      for (const op of itemOps) {
+        activePath = op.ref.path;
+        if (op.kind === 'update') {
+          activeOperation = OperationType.UPDATE;
+          await updateDoc(op.ref, {
+            ...op.data,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (op.kind === 'set') {
+          activeOperation = OperationType.CREATE;
+          await setDoc(op.ref, {
+            ...op.data,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          activeOperation = OperationType.DELETE;
+          await deleteDoc(op.ref);
+        }
       }
     }
 
@@ -536,6 +564,26 @@ async function saveInvoiceToFirestoreCore(
 
     return { normalizedId: invoiceId };
   } catch (error) {
+    console.error('Firestore invoice write diagnostics (non-PII):', {
+      activeOperation,
+      activePath,
+      databaseId: configuredDatabaseId,
+      authUidMatchesPath: auth.currentUser?.uid === safeUid,
+      emailVerified: Boolean(auth.currentUser?.emailVerified),
+      topKeys: Object.keys(mutableFieldsWithoutTimestamp).length,
+      senderKeys: Object.keys(mutableFieldsWithoutTimestamp.sender).length,
+      clientKeys: Object.keys(mutableFieldsWithoutTimestamp.client).length,
+      bankKeys: Object.keys(mutableFieldsWithoutTimestamp.bank).length,
+      logoLen: mutableFieldsWithoutTimestamp.sender.logoDataUrl.length,
+      qrLen: mutableFieldsWithoutTimestamp.bank.qrCodeDataUrl.length,
+      itemCount: mutableFieldsWithoutTimestamp.itemCount,
+      currency: mutableFieldsWithoutTimestamp.currency,
+      templateId: mutableFieldsWithoutTimestamp.templateId,
+      accentColor: mutableFieldsWithoutTimestamp.accentColor,
+      customAccentHex: mutableFieldsWithoutTimestamp.customAccentHex,
+      surfaceTone: mutableFieldsWithoutTimestamp.surfaceTone,
+      status: mutableFieldsWithoutTimestamp.status,
+    });
     handleFirestoreError(error, activeOperation, activePath);
   }
 }
@@ -582,29 +630,43 @@ export async function deleteInvoiceFromFirestore(
     );
     const itemRefs = itemsSnap.docs.map((d) => d.ref);
 
-    if (itemRefs.length <= MAX_ITEM_OPS_PER_BATCH) {
-      const batch = writeBatch(db);
-      itemRefs.forEach((ref) => batch.delete(ref));
-      batch.delete(invoiceRef);
-      activeOperation = OperationType.DELETE;
-      activePath = path;
-      await batch.commit();
-      return;
-    }
-
-    for (let i = 0; i < itemRefs.length; i += MAX_ITEM_OPS_PER_BATCH) {
-      const chunk = itemRefs.slice(i, i + MAX_ITEM_OPS_PER_BATCH);
-      const isLastChunk = i + MAX_ITEM_OPS_PER_BATCH >= itemRefs.length;
-      const batch = writeBatch(db);
-      chunk.forEach((ref) => batch.delete(ref));
-      if (isLastChunk) {
+    try {
+      if (itemRefs.length <= MAX_ITEM_OPS_PER_BATCH) {
+        const batch = writeBatch(db);
+        itemRefs.forEach((ref) => batch.delete(ref));
         batch.delete(invoiceRef);
+        activeOperation = OperationType.DELETE;
         activePath = path;
-      } else {
-        activePath = itemsPath;
+        await batch.commit();
+        return;
+      }
+
+      for (let i = 0; i < itemRefs.length; i += MAX_ITEM_OPS_PER_BATCH) {
+        const chunk = itemRefs.slice(i, i + MAX_ITEM_OPS_PER_BATCH);
+        const isLastChunk = i + MAX_ITEM_OPS_PER_BATCH >= itemRefs.length;
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => batch.delete(ref));
+        if (isLastChunk) {
+          batch.delete(invoiceRef);
+          activePath = path;
+        } else {
+          activePath = itemsPath;
+        }
+        activeOperation = OperationType.DELETE;
+        await batch.commit();
+      }
+    } catch (batchDeleteErr) {
+      if (!isBatchCompatibilityError(batchDeleteErr)) {
+        throw batchDeleteErr;
+      }
+      for (const ref of itemRefs) {
+        activeOperation = OperationType.DELETE;
+        activePath = ref.path;
+        await deleteDoc(ref);
       }
       activeOperation = OperationType.DELETE;
-      await batch.commit();
+      activePath = path;
+      await deleteDoc(invoiceRef);
     }
   } catch (error) {
     handleFirestoreError(error, activeOperation, activePath);

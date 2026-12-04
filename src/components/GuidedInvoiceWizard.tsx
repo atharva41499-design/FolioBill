@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  HardDrive,
   Image as ImageIcon,
   Info,
   Lock,
@@ -69,9 +70,20 @@ interface GuidedInvoiceWizardProps {
   onSaveBankDefaults: (options?: { fromNextButton?: boolean }) => void;
   onSaveInvoiceToHistory: () => void;
   onDownloadPdf: () => Promise<void>;
+  onSaveToGoogleDrive: () => Promise<void>;
+  onSendGmailWithAttachment: (payload: {
+    to: string;
+    subject: string;
+    body: string;
+  }) => Promise<void>;
+  onShareAttachmentToChannel: (params: {
+    title: string;
+    text: string;
+    fallbackHref: string;
+    channelLabel: string;
+    format: 'pdf' | 'png';
+  }) => Promise<void>;
   onSharePdfFile: () => Promise<void>;
-  onCopyInvoiceImageAndOpenWhatsApp: (whatsappHref: string) => Promise<void>;
-  onDownloadPdfAndOpenLink: (href: string, channelLabel: string) => Promise<void>;
   onPrintPdf: () => void;
   isExportingPdf: boolean;
   defaultCountryCode: string;
@@ -182,9 +194,10 @@ export function GuidedInvoiceWizard({
   onSaveBankDefaults,
   onSaveInvoiceToHistory,
   onDownloadPdf,
+  onSaveToGoogleDrive,
+  onSendGmailWithAttachment,
+  onShareAttachmentToChannel,
   onSharePdfFile,
-  onCopyInvoiceImageAndOpenWhatsApp,
-  onDownloadPdfAndOpenLink,
   onPrintPdf,
   isExportingPdf,
   defaultCountryCode,
@@ -952,7 +965,7 @@ export function GuidedInvoiceWizard({
                 aria-hidden="true"
               />
               <p>
-                Your bank details stay private to your signed-in Google account and are never stored in browser cache or visible to other users.
+                Your bank details stay private to your signed-in account or strictly on this device—never shared with other users.
               </p>
             </div>
 
@@ -2024,10 +2037,10 @@ export function GuidedInvoiceWizard({
 
             <hr className="border-slate-100 dark:border-slate-800" />
 
-            {/* Export PDF + Share + Save */}
+            {/* Export PDF + Google Drive + Share + Save */}
             <div className="space-y-3">
               <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Export &amp; Auto-Save Invoice
+                Save to Device, Google Drive &amp; History
               </span>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -2037,17 +2050,26 @@ export function GuidedInvoiceWizard({
                   className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
-                  {isExportingPdf ? 'Generating PDF...' : 'Download A4 PDF'}
+                  {isExportingPdf ? 'Preparing PDF...' : 'Save PDF to Device'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onSaveToGoogleDrive()}
+                  disabled={isExportingPdf}
+                  className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <HardDrive className="w-4 h-4" aria-hidden="true" />
+                  Save to Drive
                 </button>
                 <button
                   type="button"
                   onClick={() => void onSharePdfFile()}
                   disabled={isExportingPdf}
-                  title="Share actual PDF file via system share sheet"
+                  title="Share or save PDF to Apple Files / iCloud Drive"
                   className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Share2 className="w-4 h-4" aria-hidden="true" />
-                  Share PDF
+                  Share / iCloud
                 </button>
                 <button
                   type="button"
@@ -2066,18 +2088,21 @@ export function GuidedInvoiceWizard({
                   Save
                 </button>
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Saves to your device storage automatically. On iPhone/Mac, tap Share / iCloud to store straight into Apple Files / iCloud Drive.
+              </p>
             </div>
 
             <hr className="border-slate-100 dark:border-slate-800" />
 
-            {/* Real Invoice Sharing via Email & WhatsApp */}
+            {/* Real Invoice Sharing with Attachment via Email & WhatsApp */}
             <div className="space-y-4">
               <div>
                 <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Send Actual Invoice via Email &amp; WhatsApp
+                  Send Invoice WITH Attachment via Email &amp; WhatsApp
                 </span>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Downloads the PDF or copies your visual invoice card directly so you share the real designed invoice—not plain text.
+                  Attaches your actual PDF (or image card) directly into Gmail, Apple Mail, or WhatsApp share sheet—with fallback download on desktop browsers.
                 </p>
               </div>
 
@@ -2104,22 +2129,32 @@ export function GuidedInvoiceWizard({
                     type="button"
                     disabled={!emailValid || isExportingPdf}
                     onClick={() =>
-                      void onDownloadPdfAndOpenLink(emailPayload.gmailHref, 'Gmail')
+                      void onSendGmailWithAttachment({
+                        to: emailPayload.to,
+                        subject: emailPayload.subject,
+                        body: emailPayload.body,
+                      })
                     }
                     className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                   >
                     <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                    Download PDF &amp; Open Gmail
+                    Gmail (PDF Attached)
                   </button>
                   <button
                     type="button"
                     disabled={!emailValid || isExportingPdf}
                     onClick={() =>
-                      void onDownloadPdfAndOpenLink(emailPayload.mailtoHref, 'Email App')
+                      void onShareAttachmentToChannel({
+                        title: emailPayload.subject,
+                        text: emailPayload.body,
+                        fallbackHref: emailPayload.mailtoHref,
+                        channelLabel: 'Email App',
+                        format: 'pdf',
+                      })
                     }
                     className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
                   >
-                    Email App
+                    Share PDF to Mail / iCloud
                   </button>
                   <button
                     type="button"
@@ -2194,22 +2229,34 @@ export function GuidedInvoiceWizard({
                     type="button"
                     disabled={isExportingPdf}
                     onClick={() =>
-                      void onCopyInvoiceImageAndOpenWhatsApp(waPayload.whatsappHref)
+                      void onShareAttachmentToChannel({
+                        title: `Invoice ${invoice.invoiceNumber || ''}`,
+                        text: waPayload.message,
+                        fallbackHref: waPayload.whatsappHref,
+                        channelLabel: 'WhatsApp',
+                        format: 'pdf',
+                      })
                     }
                     className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                   >
                     <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    Copy Invoice Image &amp; Open WhatsApp
+                    Send PDF to WhatsApp
                   </button>
                   <button
                     type="button"
                     disabled={isExportingPdf}
                     onClick={() =>
-                      void onDownloadPdfAndOpenLink(waPayload.whatsappHref, 'WhatsApp')
+                      void onShareAttachmentToChannel({
+                        title: `Invoice ${invoice.invoiceNumber || ''}`,
+                        text: waPayload.message,
+                        fallbackHref: waPayload.whatsappHref,
+                        channelLabel: 'WhatsApp',
+                        format: 'png',
+                      })
                     }
                     className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                   >
-                    Download PDF &amp; WhatsApp
+                    Send Image Card (.png)
                   </button>
                 </div>
               </div>

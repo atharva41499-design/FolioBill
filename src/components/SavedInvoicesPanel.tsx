@@ -3,26 +3,47 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  CloudUpload,
   Copy,
+  Download,
   FilePlus2,
+  HardDrive,
   LogIn,
   Mail,
   MessageCircle,
+  RefreshCw,
   Search,
+  Share2,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ChangeEvent } from 'react';
 import type { InvoiceData, InvoiceStatus } from '../types/invoice';
 import { buildOpenInvoiceReminderPayloads } from '../utils/contactExtractor';
 import { calculateInvoiceTotalsFor, formatCurrency } from '../utils/invoiceMath';
+
+export type ReminderAttachmentChannel = 'gmail-pdf' | 'share-pdf' | 'whatsapp-pdf';
 
 interface SavedInvoicesPanelProps {
   user: User | null;
   onSignIn: () => void;
   invoices: InvoiceData[];
+  unsyncedIds: string[];
   activeInvoiceId: string;
   defaultCountryCode: string;
+  isExportingPdf: boolean;
+  onRetryCloudSync: () => Promise<void>;
+  onExportDeviceBackup: () => Promise<void>;
+  onImportDeviceBackup: (file: File) => Promise<void>;
+  onBackupToGoogleDrive: () => Promise<void>;
+  onDispatchReminderWithAttachment: (
+    invoice: InvoiceData,
+    channel: ReminderAttachmentChannel,
+    customNote: string
+  ) => Promise<void>;
+  onSaveInvoicePdfToDevice: (invoice: InvoiceData) => Promise<void>;
+  onSaveInvoicePdfToDrive: (invoice: InvoiceData) => Promise<void>;
   onLoadInvoice: (invoice: InvoiceData) => void;
   onDuplicateInvoice: (invoice: InvoiceData) => void;
   onDeleteInvoice: (id: string) => void;
@@ -42,8 +63,17 @@ export function SavedInvoicesPanel({
   user,
   onSignIn,
   invoices,
+  unsyncedIds,
   activeInvoiceId,
   defaultCountryCode,
+  isExportingPdf,
+  onRetryCloudSync,
+  onExportDeviceBackup,
+  onImportDeviceBackup,
+  onBackupToGoogleDrive,
+  onDispatchReminderWithAttachment,
+  onSaveInvoicePdfToDevice,
+  onSaveInvoicePdfToDrive,
   onLoadInvoice,
   onDuplicateInvoice,
   onDeleteInvoice,
@@ -57,7 +87,15 @@ export function SavedInvoicesPanel({
   const [customReminderNote, setCustomReminderNote] = useState('');
   const [notifiedIds, setNotifiedIds] = useState<string[]>([]);
 
+  const unsyncedSet = new Set(unsyncedIds);
   const openInvoices = invoices.filter((inv) => inv.status !== 'paid');
+
+  const handleImportFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void onImportDeviceBackup(file);
+  };
 
   const filtered = invoices.filter((inv) => {
     const matchesStatus =
@@ -114,36 +152,83 @@ export function SavedInvoicesPanel({
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {user
-              ? `Synced to ${user.email} — exported invoices save automatically.`
-              : 'Stored locally in this browser. Sign in to sync across devices.'}
+              ? unsyncedIds.length > 0
+                ? `Saved on this device (${unsyncedIds.length} awaiting cloud sync to ${user.email || 'account'}).`
+                : `Synced to ${user.email || 'your account'} & cached on this device.`
+              : 'Saved on this device. Export a backup to Apple Files / iCloud Drive or Google Drive anytime.'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onCreateBlank}
-          className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <FilePlus2 className="w-4 h-4" aria-hidden="true" />
-          New Blank
-        </button>
-      </div>
-
-      {/* Sign-In Sync Prompt when signed out */}
-      {!user && (
-        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            Sign in with Google to back up every exported invoice to your account profile.
-          </p>
+        <div className="flex items-center gap-2 shrink-0">
+          {user && unsyncedIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void onRetryCloudSync()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-lg transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Retry Sync
+            </button>
+          )}
           <button
             type="button"
-            onClick={onSignIn}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer"
+            onClick={onCreateBlank}
+            className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-            Sign In
+            <FilePlus2 className="w-4 h-4" aria-hidden="true" />
+            New Blank
           </button>
         </div>
-      )}
+      </div>
+
+      {/* Portable Device & Google Drive Storage Bar */}
+      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+            Device Storage, iCloud Files &amp; Google Drive Backup
+          </span>
+          {!user && (
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer"
+            >
+              <LogIn className="w-3 h-3" aria-hidden="true" />
+              Sign In / Sync
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={invoices.length === 0}
+            onClick={() => void onExportDeviceBackup()}
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            Save Backup to Device / iCloud
+          </button>
+          <label className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer">
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            Import Backup
+            <input
+              type="file"
+              aria-label="Import Settled backup file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              className="sr-only"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={invoices.length === 0}
+            onClick={() => void onBackupToGoogleDrive()}
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+          >
+            <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+            Save Backup to Drive
+          </button>
+        </div>
+      </div>
 
       {/* Search & Status Filter */}
       <div className="space-y-3">
@@ -236,10 +321,10 @@ export function SavedInvoicesPanel({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Send Payment Reminders ({notificationTargets.length})
+                Send Payment Reminders WITH PDF Attached ({notificationTargets.length})
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Customize an optional note, then dispatch via Email, Gmail, or WhatsApp for each invoice.
+                Generates each invoice&apos;s real PDF and attaches it in Gmail, Apple Mail, or WhatsApp share sheet.
               </p>
             </div>
             <button
@@ -298,62 +383,69 @@ export function SavedInvoicesPanel({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {isSentReminder && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mr-1">
                         <Check className="w-3 h-3" aria-hidden="true" />
-                        Opened
+                        Prepared
                       </span>
                     )}
-                    <a
-                      href={payloads.recipientEmail ? payloads.gmailHref : undefined}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-disabled={!payloads.recipientEmail}
-                      onClick={(e) => {
-                        if (!payloads.recipientEmail) {
-                          e.preventDefault();
-                          return;
-                        }
+                    <button
+                      type="button"
+                      disabled={!payloads.recipientEmail || isExportingPdf}
+                      onClick={() => {
                         markNotified(inv.id);
+                        void onDispatchReminderWithAttachment(
+                          inv,
+                          'gmail-pdf',
+                          customReminderNote
+                        );
                       }}
                       className={`min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border ${
                         payloads.recipientEmail
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent hover:opacity-90'
+                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent hover:opacity-90 cursor-pointer'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 cursor-not-allowed'
                       }`}
                     >
                       <Mail className="w-3 h-3" aria-hidden="true" />
-                      Gmail
-                    </a>
-                    <a
-                      href={payloads.recipientEmail ? payloads.emailHref : undefined}
-                      aria-disabled={!payloads.recipientEmail}
-                      onClick={(e) => {
-                        if (!payloads.recipientEmail) {
-                          e.preventDefault();
-                          return;
-                        }
+                      Gmail + PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!payloads.recipientEmail || isExportingPdf}
+                      onClick={() => {
                         markNotified(inv.id);
+                        void onDispatchReminderWithAttachment(
+                          inv,
+                          'share-pdf',
+                          customReminderNote
+                        );
                       }}
                       className={`min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border ${
                         payloads.recipientEmail
-                          ? 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                          ? 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 cursor-pointer'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 cursor-not-allowed'
                       }`}
                     >
-                      Email
-                    </a>
-                    <a
-                      href={payloads.whatsappHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => markNotified(inv.id)}
-                      className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-emerald-700 hover:bg-emerald-800 text-white"
+                      <Share2 className="w-3 h-3" aria-hidden="true" />
+                      Mail / Share
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExportingPdf}
+                      onClick={() => {
+                        markNotified(inv.id);
+                        void onDispatchReminderWithAttachment(
+                          inv,
+                          'whatsapp-pdf',
+                          customReminderNote
+                        );
+                      }}
+                      className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white cursor-pointer"
                     >
                       <MessageCircle className="w-3 h-3" aria-hidden="true" />
-                      WhatsApp
-                    </a>
+                      WhatsApp + PDF
+                    </button>
                   </div>
                 </div>
               );
@@ -432,6 +524,11 @@ export function SavedInvoicesPanel({
                             ? 'Paid'
                             : `${STATUS_LABELS[inv.status]} · Due ${inv.dueDate || '—'}`}
                         </span>
+                        {unsyncedSet.has(inv.id) && (
+                          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                            · Saved on device (Sync pending)
+                          </span>
+                        )}
                         {inv.client.email && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -483,6 +580,30 @@ export function SavedInvoicesPanel({
                       <option value="paid">Paid</option>
                     </select>
                   )}
+
+                  <button
+                    type="button"
+                    disabled={isExportingPdf}
+                    onClick={() => void onSaveInvoicePdfToDevice(inv)}
+                    aria-label={`Save ${inv.invoiceNumber} PDF to device`}
+                    title="Save PDF to device storage"
+                    className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    PDF
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isExportingPdf}
+                    onClick={() => void onSaveInvoicePdfToDrive(inv)}
+                    aria-label={`Save ${inv.invoiceNumber} to Google Drive`}
+                    title="Save PDF to Google Drive"
+                    className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+                    Drive
+                  </button>
 
                   <button
                     type="button"

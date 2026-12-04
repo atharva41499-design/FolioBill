@@ -69,6 +69,18 @@ export async function copyInvoiceImageToClipboard(
   ]);
 }
 
+export async function buildInvoicePngFile(
+  element: HTMLElement,
+  invoiceNumber: string,
+  options?: ExportSurfaceOptions
+): Promise<{ blob: Blob; file: File; filename: string }> {
+  const blob = await exportInvoiceElementToPngBlob(element, options);
+  const pdfName = buildPdfFilename(invoiceNumber);
+  const filename = pdfName.replace(/\.pdf$/i, '.png');
+  const file = new File([blob], filename, { type: 'image/png' });
+  return { blob, file, filename };
+}
+
 export async function buildInvoicePdfBlob(
   element: HTMLElement,
   invoiceNumber: string,

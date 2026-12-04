@@ -726,6 +726,81 @@ test('1. Authenticated verified user creating their own invoice succeeds across 
   }
 });
 
+test('1d. Exact reported production payload (INR, creator, custom #737373, light, sent, 3 items, 33KB logo) passes create rules', () => {
+  const uid = 'HbK3vtA6AaTq3a896gPmgKFHlY83';
+  const auth: MockAuth = { uid, token: { email_verified: true } };
+  const sim = createRulesSimulator();
+
+  const inv = createBlankInvoice();
+  inv.id = 'inv_1796313330916_qh0ot';
+  inv.currency = 'INR';
+  inv.templateId = 'creator';
+  inv.accentColor = 'custom';
+  inv.customAccentHex = '#737373';
+  inv.surfaceTone = 'light';
+  inv.status = 'sent';
+  inv.exportedAt = '2026-12-04T12:27:00.000Z';
+  inv.taxMode = 'gst';
+  inv.gstRegime = 'cgst_sgst';
+  inv.taxRate = 28;
+  inv.sender.businessName = 'Plated';
+  inv.sender.logoDataUrl = `data:image/png;base64,${'A'.repeat(33400)}`;
+  inv.bank = {
+    accountHolder: 'Asmi Kulkarni',
+    bankName: 'HDFC',
+    accountNumber: '1234567890',
+    routingCode: 'Kkbk0000011',
+    accountType: '',
+    upiOrHandle: '8433972555@kotakbank',
+    bankBranchOrAddress: '',
+    qrMode: 'auto',
+    qrCodeDataUrl: '',
+  };
+  inv.items = [
+    { id: 'item_1', description: 'TEST', details: 'Marketing Campaign', quantity: 1, rate: 15000 },
+    { id: 'item_2', description: 'REVIEW', details: 'Audit Services', quantity: 5, rate: 5000 },
+    { id: 'item_3', description: 'Tax', details: 'Consultant Services', quantity: 2, rate: 9000 },
+  ];
+
+  const invoiceId = sanitizeId(inv.id, 'inv');
+  const { mutableFieldsWithoutTimestamp, sanitizedItems } =
+    buildSanitizedInvoicePayload(inv);
+
+  const ops: BatchWriteOp[] = [
+    {
+      type: 'create',
+      path: `users/${uid}/invoices/${invoiceId}`,
+      data: {
+        id: invoiceId,
+        ownerId: uid,
+        ...mutableFieldsWithoutTimestamp,
+        createdAt: SERVER_TIME,
+        updatedAt: SERVER_TIME,
+      },
+    },
+    ...sanitizedItems.map((item) => ({
+      type: 'create' as const,
+      path: `users/${uid}/invoices/${invoiceId}/items/${item.itemId}`,
+      data: {
+        id: item.itemId,
+        ownerId: uid,
+        invoiceId,
+        sortOrder: item.sortOrder,
+        description: item.description,
+        details: item.details,
+        quantity: item.quantity,
+        rate: item.rate,
+        createdAt: SERVER_TIME,
+        updatedAt: SERVER_TIME,
+      },
+    })),
+  ];
+
+  const res = sim.commitBatch(auth, ops);
+  assert.equal(res.allowed, true, res.reason);
+  assert.ok(res.lookupCount <= 20);
+});
+
 test('1b. Chunked batches keep multi-item invoices (e.g. 14 items) safely within the 20-lookup Firestore batch cap', () => {
   const uidA = 'HbK3vtA6AaTq3a896qPmgKFHLY83';
   const authA: MockAuth = { uid: uidA, token: { email_verified: true } };

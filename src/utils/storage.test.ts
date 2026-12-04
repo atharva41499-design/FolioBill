@@ -8,14 +8,21 @@ import {
 import {
   hasMeaningfulDraftContent,
   isSampleInvoiceId,
+  loadDeviceSavedInvoicesForUser,
   loadGuestBankDetails,
   loadGuestSavedInvoices,
   loadScopedDraft,
+  loadUnsyncedInvoiceIds,
+  mergeDeviceAndRemoteInvoices,
   mergeGuestInvoicesWithRemote,
+  parseInvoicesBackup,
   purgeAllUserDraftStorage,
   purgeLegacyGlobalStorage,
+  saveDeviceSavedInvoicesForUser,
   saveGuestBankDetails,
   saveScopedDraft,
+  saveUnsyncedInvoiceIds,
+  serializeInvoicesBackup,
 } from './storage';
 
 function createMemoryStorage(): Storage {
@@ -165,3 +172,75 @@ test('mergeGuestInvoicesWithRemote filters out any sample IDs', () => {
   assert.equal(toUpload[0].id, 'inv_real_guest');
   assert.equal(merged.length, 1);
 });
+
+test('mergeDeviceAndRemoteInvoices keeps unsynced local saves even when remote is empty or older', () => {
+  const localUnsynced = createBlankInvoice();
+  localUnsynced.id = 'inv_local_unsynced';
+  localUnsynced.invoiceNumber = 'INV-901';
+  localUnsynced.updatedAt = '2026-12-04T02:00:00.000Z';
+
+  const syncedOlderLocal = createBlankInvoice();
+  syncedOlderLocal.id = 'inv_shared';
+  syncedOlderLocal.invoiceNumber = 'INV-900';
+  syncedOlderLocal.updatedAt = '2026-12-04T01:00:00.000Z';
+
+  const syncedNewerRemote = createBlankInvoice();
+  syncedNewerRemote.id = 'inv_shared';
+  syncedNewerRemote.invoiceNumber = 'INV-900-REV';
+  syncedNewerRemote.updatedAt = '2026-12-04T03:00:00.000Z';
+
+  const sample = createSmallBusinessSampleInvoice();
+
+  const merged = mergeDeviceAndRemoteInvoices(
+    [localUnsynced, syncedOlderLocal, sample],
+    [syncedNewerRemote],
+    ['inv_local_unsynced']
+  );
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0]?.id, 'inv_shared');
+  assert.equal(merged[0]?.invoiceNumber, 'INV-900-REV');
+  assert.equal(merged[1]?.id, 'inv_local_unsynced');
+  assert.equal(merged[1]?.invoiceNumber, 'INV-901');
+});
+
+test('device invoice cache and unsynced queue persist per UID and survive purgeAllUserDraftStorage', () => {
+  withMockBrowserStorage(() => {
+    const inv = createBlankInvoice();
+    inv.id = 'inv_device_1';
+    inv.invoiceNumber = 'INV-104';
+
+    saveDeviceSavedInvoicesForUser('uid_device', [inv, createInfluencerSampleInvoice()]);
+    saveUnsyncedInvoiceIds('uid_device', ['inv_device_1', 'inv_device_1']);
+
+    purgeAllUserDraftStorage();
+
+    const loaded = loadDeviceSavedInvoicesForUser('uid_device');
+    const unsynced = loadUnsyncedInvoiceIds('uid_device');
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0]?.invoiceNumber, 'INV-104');
+    assert.deepEqual(unsynced, ['inv_device_1']);
+  });
+});
+
+test('serializeInvoicesBackup and parseInvoicesBackup round-trip portable device/iCloud backups', () => {
+  const realInv = createBlankInvoice();
+  realInv.id = 'inv_backup_1';
+  realInv.invoiceNumber = 'INV-777';
+  realInv.client.company = 'Nordic Studio';
+  const sampleInv = createInfluencerSampleInvoice();
+
+  const json = serializeInvoicesBackup({
+    invoices: [realInv, sampleInv],
+    bank: realInv.bank,
+    sender: realInv.sender,
+  });
+
+  const parsed = parseInvoicesBackup(json);
+  assert.equal(parsed.invoices.length, 1);
+  assert.equal(parsed.invoices[0]?.id, 'inv_backup_1');
+  assert.equal(parsed.invoices[0]?.client.company, 'Nordic Studio');
+
+  assert.throws(() => parseInvoicesBackup('{"notInvoices":true}'));
+});
+
