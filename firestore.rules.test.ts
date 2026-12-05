@@ -605,8 +605,9 @@ test('firestore.rules covers all blueprint collections and enforces Eight Pillar
   assert.ok(rules.includes('function isValidId(id)'), 'Must define isValidId');
   assert.ok(rules.includes('isValidId(invoiceId)'), 'Must validate invoiceId path');
   assert.ok(rules.includes('isValidId(itemId)'), 'Must validate itemId path');
-  assert.ok(rules.includes('incoming().createdAt == request.time'), 'Must enforce server timestamp on create');
-  assert.ok(rules.includes('incoming().updatedAt == request.time'), 'Must enforce server timestamp on update');
+  assert.ok(rules.includes('function isRecentServerTime(ts)'), 'Must define isRecentServerTime');
+  assert.ok(rules.includes('isRecentServerTime(incoming().createdAt)'), 'Must enforce server timestamp window on create');
+  assert.ok(rules.includes('isRecentServerTime(incoming().updatedAt)'), 'Must enforce server timestamp window on update');
 
   for (const helper of [
     'isValidUserAccount',

@@ -1,0 +1,8 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-foliobill-31ed5fa4-6e8f-461f-8d0b-13a7aea5cf66",
+      "rules": "firestore.rules"
+    }
+  ]
+}

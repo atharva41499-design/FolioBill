@@ -318,6 +318,7 @@ async function saveInvoiceToFirestoreCore(
 
   let activeOperation: OperationType = OperationType.GET;
   let activePath = invoicePath;
+  let batchErrorMessage: string | null = null;
 
   try {
     const existingSnap = await getDoc(invoiceRef);
@@ -503,6 +504,8 @@ async function saveInvoiceToFirestoreCore(
         throw batchErr;
       }
       usedSequentialFallback = true;
+      batchErrorMessage =
+        batchErr instanceof Error ? batchErr.message.slice(0, 120) : String(batchErr).slice(0, 120);
       activeOperation = isExisting ? OperationType.UPDATE : OperationType.CREATE;
       activePath = invoicePath;
       if (isExisting) {
@@ -564,6 +567,21 @@ async function saveInvoiceToFirestoreCore(
 
     return { normalizedId: invoiceId };
   } catch (error) {
+    const rawMsg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    const errCode = (error as { code?: string })?.code;
+    const isOfflineErr =
+      errCode === 'unavailable' ||
+      rawMsg.includes('client is offline') ||
+      rawMsg.includes('network');
+
+    if (isOfflineErr) {
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+
+    const s = mutableFieldsWithoutTimestamp.sender;
+    const c = mutableFieldsWithoutTimestamp.client;
+    const b = mutableFieldsWithoutTimestamp.bank;
+
     console.error('Firestore invoice write diagnostics (non-PII):', {
       activeOperation,
       activePath,
@@ -571,18 +589,63 @@ async function saveInvoiceToFirestoreCore(
       authUidMatchesPath: auth.currentUser?.uid === safeUid,
       emailVerified: Boolean(auth.currentUser?.emailVerified),
       topKeys: Object.keys(mutableFieldsWithoutTimestamp).length,
-      senderKeys: Object.keys(mutableFieldsWithoutTimestamp.sender).length,
-      clientKeys: Object.keys(mutableFieldsWithoutTimestamp.client).length,
-      bankKeys: Object.keys(mutableFieldsWithoutTimestamp.bank).length,
-      logoLen: mutableFieldsWithoutTimestamp.sender.logoDataUrl.length,
-      qrLen: mutableFieldsWithoutTimestamp.bank.qrCodeDataUrl.length,
+      senderKeys: Object.keys(s).length,
+      clientKeys: Object.keys(c).length,
+      bankKeys: Object.keys(b).length,
+      logoLen: s.logoDataUrl.length,
+      qrLen: b.qrCodeDataUrl.length,
+      invoiceNumberLen: mutableFieldsWithoutTimestamp.invoiceNumber.length,
+      issueDateLen: mutableFieldsWithoutTimestamp.issueDate.length,
+      dueDateLen: mutableFieldsWithoutTimestamp.dueDate.length,
+      projectTitleLen: mutableFieldsWithoutTimestamp.projectTitle.length,
+      notesLen: mutableFieldsWithoutTimestamp.notes.length,
+      paymentTermsLen: mutableFieldsWithoutTimestamp.paymentTerms.length,
+      maxSenderTextLen: Math.max(
+        s.businessName.length,
+        s.tagline.length,
+        s.email.length,
+        s.phone.length,
+        s.address.length,
+        s.taxId.length,
+        s.websiteOrSocial.length
+      ),
+      maxClientTextLen: Math.max(
+        c.name.length,
+        c.company.length,
+        c.email.length,
+        c.phone.length,
+        c.address.length
+      ),
+      maxBankTextLen: Math.max(
+        b.accountHolder.length,
+        b.bankName.length,
+        b.accountNumber.length,
+        b.routingCode.length,
+        b.accountType.length,
+        b.upiOrHandle.length,
+        b.bankBranchOrAddress.length
+      ),
       itemCount: mutableFieldsWithoutTimestamp.itemCount,
+      discountValue: mutableFieldsWithoutTimestamp.discountValue,
+      taxRate: mutableFieldsWithoutTimestamp.taxRate,
+      tdsEnabled: mutableFieldsWithoutTimestamp.tdsEnabled,
+      tdsRate: mutableFieldsWithoutTimestamp.tdsRate,
+      cachedSubtotal: mutableFieldsWithoutTimestamp.cachedSubtotal,
+      cachedTotal: mutableFieldsWithoutTimestamp.cachedTotal,
+      cachedNetPayable: mutableFieldsWithoutTimestamp.cachedNetPayable,
       currency: mutableFieldsWithoutTimestamp.currency,
       templateId: mutableFieldsWithoutTimestamp.templateId,
       accentColor: mutableFieldsWithoutTimestamp.accentColor,
       customAccentHex: mutableFieldsWithoutTimestamp.customAccentHex,
       surfaceTone: mutableFieldsWithoutTimestamp.surfaceTone,
       status: mutableFieldsWithoutTimestamp.status,
+      taxMode: mutableFieldsWithoutTimestamp.taxMode,
+      gstRegime: mutableFieldsWithoutTimestamp.gstRegime,
+      discountType: mutableFieldsWithoutTimestamp.discountType,
+      qrMode: mutableFieldsWithoutTimestamp.bank.qrMode,
+      exportedAtLen: mutableFieldsWithoutTimestamp.exportedAt.length,
+      paidAtLen: mutableFieldsWithoutTimestamp.paidAt.length,
+      batchErrorMessage,
     });
     handleFirestoreError(error, activeOperation, activePath);
   }

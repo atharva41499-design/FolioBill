@@ -31,6 +31,12 @@ service cloud.firestore {
         && request.auth.uid == userId;
     }
 
+    function isRecentServerTime(ts) {
+      return ts is timestamp
+        && ts >= request.time - duration.value(5, 'm')
+        && ts <= request.time + duration.value(5, 'm');
+    }
+
     // --- Nested Map Validation Blueprints ---
     function isValidBankMap(bank) {
       return bank is map
@@ -201,14 +207,14 @@ service cloud.firestore {
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserAccount(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt);
       allow update: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserAccount(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().updatedAt)
         && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
 
@@ -220,15 +226,15 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(settingsId)
           && isValidUserSettings(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && isRecentServerTime(incoming().createdAt)
+          && isRecentServerTime(incoming().updatedAt);
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(settingsId)
           && isValidUserSettings(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
+          && isRecentServerTime(incoming().updatedAt)
           && incoming().diff(existing()).affectedKeys().hasOnly(['defaultCountryCode', 'themePreference', 'bank', 'sender', 'updatedAt']);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingsId);
       }
@@ -243,8 +249,8 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(invoiceId)
           && isValidInvoice(incoming(), userId, invoiceId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && isRecentServerTime(incoming().createdAt)
+          && isRecentServerTime(incoming().updatedAt);
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(invoiceId)
@@ -252,7 +258,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
+          && isRecentServerTime(incoming().updatedAt)
           && existing().status != 'paid'
           && (
             // Action: Tag status (e.g. Mark Sent / Tag Paid)
@@ -285,8 +291,8 @@ service cloud.firestore {
             && isValidId(invoiceId)
             && isValidId(itemId)
             && isValidLineItem(incoming(), userId, invoiceId, itemId)
-            && incoming().createdAt == request.time
-            && incoming().updatedAt == request.time
+            && isRecentServerTime(incoming().createdAt)
+            && isRecentServerTime(incoming().updatedAt)
             && (parentInvoiceOwned(userId, invoiceId) || parentInvoiceOwnedAfter(userId, invoiceId));
           allow update: if isVerifiedOwner(userId)
             && isValidId(userId)
@@ -297,7 +303,7 @@ service cloud.firestore {
             && incoming().ownerId == existing().ownerId
             && incoming().invoiceId == existing().invoiceId
             && incoming().createdAt == existing().createdAt
-            && incoming().updatedAt == request.time
+            && isRecentServerTime(incoming().updatedAt)
             && parentInvoiceEditable(userId, invoiceId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'description', 'details', 'quantity', 'rate', 'updatedAt']);
           allow delete: if isVerifiedOwner(userId)

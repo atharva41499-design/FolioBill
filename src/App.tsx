@@ -262,7 +262,12 @@ export default function App() {
   );
 
   const reportSyncError = useCallback((err: unknown) => {
-    console.error('Workspace sync issue:', err);
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      console.warn('Workspace sync paused while offline:', err);
+    } else {
+      console.error('Workspace sync issue:', err);
+    }
     writeErrorActiveRef.current = true;
     setSyncWarning(formatSyncWarning(err));
   }, []);
