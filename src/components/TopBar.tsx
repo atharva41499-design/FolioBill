@@ -1,5 +1,5 @@
 import type { User } from 'firebase/auth';
-import { Download, LogIn, LogOut, Moon, Sun } from 'lucide-react';
+import { Download, LogIn, LogOut, Moon, Plug, Sun } from 'lucide-react';
 import type { ThemeMode, WorkspaceView } from '../types/invoice';
 
 interface TopBarProps {
@@ -9,10 +9,12 @@ interface TopBarProps {
   theme: ThemeMode;
   user: User | null;
   isSigningIn: boolean;
+  hasAnyProApiConnected?: boolean;
   onToggleTheme: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onSelectView: (view: WorkspaceView) => void;
+  onOpenIntegrations: () => void;
   onNewBlank: () => void;
   onLoadCreatorSample: () => void;
   onLoadBusinessSample: () => void;
@@ -26,10 +28,12 @@ export function TopBar({
   theme,
   user,
   isSigningIn,
+  hasAnyProApiConnected = false,
   onToggleTheme,
   onSignIn,
   onSignOut,
   onSelectView,
+  onOpenIntegrations,
   onNewBlank,
   onLoadCreatorSample,
   onLoadBusinessSample,
@@ -117,6 +121,22 @@ export function TopBar({
         </nav>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenIntegrations}
+            title="Connect WhatsApp Cloud API, Email API, or Webhooks"
+            className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plug className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>APIs</span>
+            {hasAnyProApiConnected && (
+              <span
+                aria-label="Pro API connected"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-500"
+              />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onToggleTheme}
@@ -220,6 +240,17 @@ export function TopBar({
           className="min-h-[34px] px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-400 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
         >
           Business Sample
+        </button>
+        <button
+          type="button"
+          onClick={onOpenIntegrations}
+          className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Plug className="w-3 h-3" aria-hidden="true" />
+          APIs
+          {hasAnyProApiConnected && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+          )}
         </button>
       </nav>
     </header>

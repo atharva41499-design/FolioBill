@@ -5,13 +5,18 @@ import {
   MailCheck,
   Printer,
   RefreshCw,
+  Send,
   X,
+  Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GuidedInvoiceWizard } from './components/GuidedInvoiceWizard';
+import { IntegrationsModal } from './components/IntegrationsModal';
 import { InvoicePreview } from './components/InvoicePreview';
 import {
   SavedInvoicesPanel,
+  type BatchDispatchChannel,
+  type BatchDispatchProgress,
   type ReminderAttachmentChannel,
 } from './components/SavedInvoicesPanel';
 import { SettledWelcomeScreen } from './components/SettledWelcomeScreen';
@@ -28,8 +33,26 @@ import {
   createSmallBusinessSampleInvoice,
 } from './data/presets';
 import {
+  cancelScheduledAutomationJob,
+  clearScheduledJobsForInvoice,
+  emitAutomationWebhookEvent,
+  fetchAutomationCapabilities,
+  fetchScheduledAutomationJobs,
+  sendAutomatedEmailPdf,
+  sendAutomatedWhatsAppPdf,
+  sendTestEmailViaApi,
+  sendTestWebhook,
+  syncScheduledAutomationJobs,
+  verifyWhatsAppConnection,
+} from './lib/automationClient';
+import { configuredDatabaseId, firebaseProjectId } from './lib/firebase';
+import {
   deleteInvoiceFromFirestore,
+  loadAutomationConfigFromFirestore,
+  loadDispatchLogsFromFirestore,
   loadUserSettings,
+  recordDispatchLogInFirestore,
+  saveAutomationConfigToFirestore,
   saveInvoiceToFirestore,
   saveUserSettings,
   subscribeUserInvoices,
@@ -38,28 +61,41 @@ import {
 import {
   WorkspaceAuthExpiredError,
   createGmailDraftWithAttachment,
-  findExistingDriveFile,
-  findOrCreateSettledDriveFolder,
   sendGmailWithAttachment,
-  uploadBlobToGoogleDrive,
 } from './lib/googleWorkspace';
 import type {
+  AutomationCapabilities,
+  AutomationConfig,
   BankDetails,
+  DispatchChannel,
+  DispatchLogEntry,
   InvoiceData,
   InvoiceStatus,
+  ScheduledServerJobSummary,
   SenderProfile,
   TemplateId,
   ThemeMode,
   WizardStep,
   WorkspaceView,
 } from './types/invoice';
-import { buildOpenInvoiceReminderPayloads } from './utils/contactExtractor';
+import {
+  DEFAULT_AUTOMATION_CONFIG,
+  blobToBase64,
+  buildServerReminderSchedulePlans,
+  computeDueReminderCandidates,
+} from './utils/automation';
+import {
+  buildEmailDispatchPayload,
+  buildOpenInvoiceReminderPayloads,
+  extractContactsFromInvoice,
+} from './utils/contactExtractor';
 import {
   saveBlobToDeviceStorage,
   shareAttachedFileViaOsSheet,
   triggerBlobDownload,
 } from './utils/deviceFiles';
 import {
+  calculateInvoiceTotalsFor,
   hasAnyBankDetails,
   incrementInvoiceNumber,
 } from './utils/invoiceMath';
@@ -78,6 +114,8 @@ import {
   loadGuestSavedInvoices,
   loadGuestSenderProfile,
   loadGuestThemeMode,
+  loadScopedAutomationConfig,
+  loadScopedDispatchLogs,
   loadScopedDraft,
   loadUnsyncedInvoiceIds,
   markWelcomeSeen,
@@ -92,6 +130,8 @@ import {
   saveGuestInvoicesList,
   saveGuestSenderProfile,
   saveGuestThemeMode,
+  saveScopedAutomationConfig,
+  saveScopedDispatchLogs,
   saveScopedDraft,
   saveUnsyncedInvoiceIds,
   serializeInvoicesBackup,
@@ -140,7 +180,7 @@ function formatSyncWarning(err: unknown): string {
   }
   const lower = detail.toLowerCase();
   if (lower.includes('quota exceeded')) {
-    return 'Daily cloud sync quota was reached. Your invoices stay saved on this device and can export to PDF or Google Drive anytime.';
+    return 'Daily cloud sync quota was reached. Your invoices stay saved on this device and can export to PDF anytime.';
   }
   if (lower.includes('permission') || lower.includes('permission_denied')) {
     return `Cloud sync could not access your database (permissions check failed${opContext}). Your invoices are saved safely on this device.`;
@@ -214,9 +254,27 @@ export default function App() {
   });
   const [welcomeAuthError, setWelcomeAuthError] = useState<string | null>(null);
   const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [integrationsModalOpen, setIntegrationsModalOpen] = useState(false);
+  const [isRefreshingCapabilities, setIsRefreshingCapabilities] = useState(false);
   const [confirmState, setConfirmState] =
     useState<WorkspaceConfirmState | null>(null);
   const [scopeHydrated, setScopeHydrated] = useState(false);
+  const [automationCapabilities, setAutomationCapabilities] =
+    useState<AutomationCapabilities>({
+      whatsappCloudConfigured: false,
+      emailApiConfigured: false,
+      webhookConfigured: false,
+      schedulerActive: false,
+    });
+  const [automationConfig, setAutomationConfig] = useState<AutomationConfig>(
+    DEFAULT_AUTOMATION_CONFIG
+  );
+  const [dispatchLogs, setDispatchLogs] = useState<DispatchLogEntry[]>([]);
+  const [scheduledServerJobs, setScheduledServerJobs] = useState<
+    ScheduledServerJobSummary[]
+  >([]);
+  const [batchProgress, setBatchProgress] =
+    useState<BatchDispatchProgress | null>(null);
 
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const secondaryExportSheetRef = useRef<HTMLDivElement | null>(null);
@@ -314,6 +372,10 @@ export default function App() {
   // Synchronize workspace state strictly to the signed-in UID (device cache + Firestore when verified)
   // or an isolated Guest device scope—never discarding device saves if cloud sync fails.
   useEffect(() => {
+    void fetchAutomationCapabilities().then(setAutomationCapabilities);
+  }, []);
+
+  useEffect(() => {
     if (!authReady) return;
 
     if (!user) {
@@ -331,6 +393,9 @@ export default function App() {
       setSavedInvoices(guestSaved);
       setDefaultCountryCode(guestCountry);
       setTheme(guestTheme);
+      setAutomationConfig(loadScopedAutomationConfig({ kind: 'guest' }));
+      setDispatchLogs(loadScopedDispatchLogs({ kind: 'guest' }));
+      setScheduledServerJobs([]);
       setInvoice(guestDraft || createBlankInvoice(guestBank, guestSender));
       setScopeHydrated(true);
       return;
@@ -380,6 +445,8 @@ export default function App() {
     setSavedBank(EMPTY_BANK_DETAILS);
     setSavedSender(EMPTY_SENDER_PROFILE);
     setSavedInvoices(initialDeviceCached);
+    setAutomationConfig(loadScopedAutomationConfig({ kind: 'user', uid: user.uid }));
+    setDispatchLogs(loadScopedDispatchLogs({ kind: 'user', uid: user.uid }));
     setInvoice(createBlankInvoice());
 
     markWelcomeSeen();
@@ -391,8 +458,43 @@ export default function App() {
 
     void (async () => {
       try {
-        const remoteSettings = await loadUserSettings(user.uid);
+        const idToken = await user.getIdToken();
+        const jobs = await fetchScheduledAutomationJobs(idToken);
+        if (!cancelled) {
+          setScheduledServerJobs(jobs);
+        }
+      } catch {
+        // Ignore if server not reachable or no jobs
+      }
+    })();
+
+    void (async () => {
+      try {
+        const [remoteSettings, remoteAutomation, remoteDispatches] =
+          await Promise.all([
+            loadUserSettings(user.uid),
+            loadAutomationConfigFromFirestore(user.uid).catch(() => null),
+            loadDispatchLogsFromFirestore(user.uid).catch(() => null),
+          ]);
         if (cancelled) return;
+
+        if (remoteAutomation) {
+          setAutomationConfig(remoteAutomation);
+          saveScopedAutomationConfig({ kind: 'user', uid: user.uid }, remoteAutomation);
+        }
+        if (remoteDispatches && remoteDispatches.length > 0) {
+          setDispatchLogs((prev) => {
+            const byId = new Map<string, DispatchLogEntry>();
+            for (const item of [...remoteDispatches, ...prev]) {
+              byId.set(item.id, item);
+            }
+            const merged = Array.from(byId.values())
+              .sort((a, b) => b.dispatchedAtIso.localeCompare(a.dispatchedAtIso))
+              .slice(0, 200);
+            saveScopedDispatchLogs({ kind: 'user', uid: user.uid }, merged);
+            return merged;
+          });
+        }
 
         const nextBank = remoteSettings?.bank || EMPTY_BANK_DETAILS;
         const nextSender = remoteSettings?.sender || EMPTY_SENDER_PROFILE;
@@ -806,6 +908,9 @@ export default function App() {
       void deleteInvoiceFromFirestore(user.uid, id).catch((err) => {
         reportSyncError(err);
       });
+      void user.getIdToken().then((idToken) =>
+        clearScheduledJobsForInvoice(idToken, id)
+      );
     }
     showToast('Invoice deleted.');
   };
@@ -848,6 +953,32 @@ export default function App() {
         setUnsyncedForUser(user.uid, (prev) => [...prev, id]);
         reportSyncError(err);
       });
+      if (status === 'paid') {
+        void user.getIdToken().then(async (idToken) => {
+          await clearScheduledJobsForInvoice(idToken, id);
+          const refreshed = await fetchScheduledAutomationJobs(idToken).catch(() => null);
+          if (refreshed) setScheduledServerJobs(refreshed);
+          if (automationCapabilities.webhookConfigured && updatedTarget) {
+            const totals = calculateInvoiceTotalsFor(updatedTarget);
+            const payable =
+              updatedTarget.tdsEnabled && totals.tdsAmount > 0
+                ? totals.netPayable
+                : totals.total;
+            void emitAutomationWebhookEvent(idToken, {
+              event: 'invoice.paid',
+              invoiceId: updatedTarget.id,
+              invoiceNumber: updatedTarget.invoiceNumber,
+              clientLabel:
+                updatedTarget.client.company ||
+                updatedTarget.client.name ||
+                'Client',
+              totalDisplay: String(payable),
+              currency: updatedTarget.currency,
+              status: 'paid',
+            });
+          }
+        });
+      }
     }
     showToast(
       status === 'paid' ? 'Tagged invoice as Paid.' : `Marked as ${status}.`
@@ -912,7 +1043,7 @@ export default function App() {
     async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T | null> => {
       const token = await requestWorkspaceAccessToken();
       if (!token) {
-        showToast('Connect a Google account to use Google Drive or Gmail.');
+        showToast('Connect a Google account to draft or send emails with Gmail.');
         return null;
       }
       try {
@@ -959,6 +1090,34 @@ export default function App() {
           ? `Saved ${filename} to your chosen device / iCloud folder.`
           : `Downloaded ${filename} to your device.`
       );
+      cleanup();
+      cleanup = () => {};
+      setIsExportingPdf(false);
+
+      if (
+        automationConfig.autoSendOnFinalize &&
+        targetInvoice.id === invoice.id
+      ) {
+        const contacts = extractContactsFromInvoice(
+          targetInvoice,
+          defaultCountryCode
+        );
+        if (contacts.primaryEmail) {
+          const emailPayload = buildEmailDispatchPayload(
+            targetInvoice,
+            calculateInvoiceTotalsFor(targetInvoice),
+            contacts.primaryEmail
+          );
+          if (
+            automationConfig.preferredEmailEngine === 'email-api' &&
+            automationCapabilities.emailApiConfigured
+          ) {
+            await handleAutoSendEmailApi(emailPayload, targetInvoice);
+          } else {
+            await handleSendGmailWithAttachment(emailPayload, targetInvoice);
+          }
+        }
+      }
     } catch {
       showToast('PDF export could not run — opening Print dialog instead.');
       window.print();
@@ -968,84 +1127,117 @@ export default function App() {
     }
   };
 
-  const handleSavePdfToDrive = async (targetInvoice: InvoiceData = invoice) => {
-    if (isExportingPdf) return;
-    setIsExportingPdf(true);
-    let cleanup: () => void = () => {};
-    try {
-      const prepared = await prepareExportElement(targetInvoice);
-      cleanup = prepared.cleanup;
-      const { blob, filename } = await buildInvoicePdfBlob(
-        prepared.element,
-        targetInvoice.invoiceNumber || 'Invoice',
-        { backgroundColor: prepared.bgHex }
-      );
-      cleanup();
-      cleanup = () => {};
+  const handleUpdateAutomationConfig = useCallback(
+    (nextConfig: AutomationConfig) => {
+      setAutomationConfig(nextConfig);
+      saveScopedAutomationConfig(activeScope, nextConfig);
+      if (isVerifiedUser && user) {
+        void saveAutomationConfigToFirestore(user.uid, nextConfig).catch((err) => {
+          reportSyncError(err);
+        });
+      }
+    },
+    [activeScope, isVerifiedUser, reportSyncError, user]
+  );
 
-      const lookup = await runWithGoogleWorkspaceToken(async (token) => {
-        const folderId = await findOrCreateSettledDriveFolder(token);
-        const existing = await findExistingDriveFile(token, folderId, filename);
-        return { folderId, existing };
-      });
-      if (!lookup) return;
+  const recordDispatchOutcome = useCallback(
+    async (params: {
+      targetInvoice: InvoiceData;
+      channel: DispatchChannel;
+      recipient: string;
+      triggerKey: string;
+      status: 'sent' | 'failed';
+      messageId?: string;
+      errorSummary?: string;
+    }) => {
+      const nowIso = new Date().toISOString();
+      const safeInvId = isSampleInvoiceId(params.targetInvoice.id)
+        ? `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        : params.targetInvoice.id;
+      const entry: DispatchLogEntry = {
+        id: `disp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        invoiceId: safeInvId,
+        invoiceNumber: params.targetInvoice.invoiceNumber || 'INV',
+        channel: params.channel,
+        recipient: params.recipient.slice(0, 200),
+        triggerKey: params.triggerKey.slice(0, 64),
+        status: params.status,
+        messageId: (params.messageId || '').slice(0, 200),
+        errorSummary: (params.errorSummary || '').slice(0, 300),
+        dispatchedAtIso: nowIso,
+      };
 
-      setConfirmState({
-        title: lookup.existing
-          ? `Replace ${filename} in Google Drive?`
-          : `Save ${filename} to Google Drive?`,
-        description: lookup.existing
-          ? 'A PDF with this name already exists in your "Settled Invoices" Drive folder. Confirm to overwrite it with your latest version.'
-          : 'Settled will save this invoice PDF into your "Settled Invoices" folder in Google Drive.',
-        detailItems: [
-          `File: ${filename}`,
-          'Location: Google Drive / Settled Invoices',
-          lookup.existing
-            ? 'Action: Update existing file'
-            : 'Action: Upload new PDF',
-        ],
-        confirmLabel: lookup.existing ? 'Update in Drive' : 'Save to Drive',
-        onConfirm: async () => {
-          setIsWorkspaceBusy(true);
-          try {
-            const uploadRes = await runWithGoogleWorkspaceToken((token) =>
-              uploadBlobToGoogleDrive(token, {
-                folderId: lookup.folderId,
-                filename,
-                mimeType: 'application/pdf',
-                blob,
-                existingFileId: lookup.existing?.id,
-              })
-            );
-            if (!uploadRes) return;
-            if (targetInvoice.id === invoice.id) {
-              await autoSaveExportedInvoice(false);
-            }
-            setWorkspaceBanner({
-              message: `Saved ${uploadRes.name} to Google Drive ("Settled Invoices").`,
-              linkUrl: uploadRes.webViewLink,
-              linkLabel: 'Open in Google Drive',
-            });
-            showToast(`Saved ${uploadRes.name} to Google Drive.`);
-            setConfirmState(null);
-          } catch (err) {
-            showToast(
-              err instanceof Error ? err.message : 'Google Drive upload failed.'
-            );
-          } finally {
-            setIsWorkspaceBusy(false);
-          }
-        },
+      setDispatchLogs((prev) => {
+        const next = [entry, ...prev].slice(0, 200);
+        saveScopedDispatchLogs(activeScope, next);
+        return next;
       });
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Could not prepare Drive upload.'
-      );
-    } finally {
-      cleanup();
-      setIsExportingPdf(false);
-    }
-  };
+
+      if (params.status === 'sent' && params.targetInvoice.status !== 'paid') {
+        const marked: InvoiceData = {
+          ...params.targetInvoice,
+          id: safeInvId,
+          status: 'sent',
+          exportedAt: params.targetInvoice.exportedAt || nowIso,
+          updatedAt: nowIso,
+        };
+        if (params.targetInvoice.id === invoice.id) {
+          setInvoice(marked);
+        }
+        if (!isSampleInvoiceId(params.targetInvoice.id)) {
+          await persistInvoiceRecord(marked);
+        }
+      }
+
+      if (isVerifiedUser && user && !isSampleInvoiceId(safeInvId)) {
+        void recordDispatchLogInFirestore(user.uid, entry).catch((err) => {
+          reportSyncError(err);
+        });
+        if (
+          params.status === 'sent' &&
+          params.channel === 'gmail' &&
+          automationCapabilities.webhookConfigured
+        ) {
+          void user.getIdToken().then((idToken) =>
+            emitAutomationWebhookEvent(idToken, {
+              event: 'invoice.sent',
+              invoiceId: safeInvId,
+              invoiceNumber: params.targetInvoice.invoiceNumber || 'INV',
+              clientLabel:
+                params.targetInvoice.client.company ||
+                params.targetInvoice.client.name ||
+                'Client',
+              channel: 'gmail',
+              recipient: params.recipient,
+              currency: params.targetInvoice.currency,
+              status: 'sent',
+              messageId: params.messageId,
+            })
+          );
+        }
+      }
+    },
+    [
+      activeScope,
+      automationCapabilities.webhookConfigured,
+      invoice.id,
+      isVerifiedUser,
+      persistInvoiceRecord,
+      reportSyncError,
+      user,
+    ]
+  );
+
+  const dueCandidates = useMemo(
+    () =>
+      computeDueReminderCandidates(
+        savedInvoices,
+        automationConfig,
+        dispatchLogs,
+        defaultCountryCode
+      ),
+    [automationConfig, defaultCountryCode, dispatchLogs, savedInvoices]
+  );
 
   const handleSendGmailWithAttachment = async (
     payload: { to: string; subject: string; body: string },
@@ -1066,17 +1258,59 @@ export default function App() {
       cleanup = () => {};
 
       setConfirmState({
-        title: 'Gmail Dispatch with Real PDF Attached',
+        title: 'Auto-Send Email with PDF Attached',
         description:
-          'Save a ready-to-review draft in Gmail with the invoice PDF attached, or send the email immediately from your connected Gmail account.',
+          'Sends the invoice email with the real PDF attached straight from your Gmail account—no manual attaching or draft step needed.',
         detailItems: [
           `To: ${payload.to || '(no recipient)'}`,
           `Subject: ${payload.subject}`,
           `Attachment: ${filename}`,
         ],
-        confirmLabel: 'Create Gmail Draft',
-        secondaryLabel: 'Send Email Now',
+        confirmLabel: 'Send Email Now',
+        secondaryLabel: 'Save Draft Only',
         onConfirm: async () => {
+          setIsWorkspaceBusy(true);
+          try {
+            const sendRes = await runWithGoogleWorkspaceToken((token) =>
+              sendGmailWithAttachment(token, {
+                to: payload.to,
+                subject: payload.subject,
+                body: payload.body,
+                pdfFilename: filename,
+                pdfBlob: blob,
+              })
+            );
+            if (!sendRes) return;
+            await recordDispatchOutcome({
+              targetInvoice,
+              channel: 'gmail',
+              recipient: payload.to,
+              triggerKey: 'manual-single',
+              status: 'sent',
+              messageId: sendRes.messageId,
+            });
+            setWorkspaceBanner({
+              message: `Sent ${filename} automatically via Gmail to ${payload.to}.`,
+            });
+            showToast(`Email sent automatically with ${filename} attached!`);
+            setConfirmState(null);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Failed to send Gmail email.';
+            await recordDispatchOutcome({
+              targetInvoice,
+              channel: 'gmail',
+              recipient: payload.to,
+              triggerKey: 'manual-single',
+              status: 'failed',
+              errorSummary: msg,
+            });
+            showToast(msg);
+          } finally {
+            setIsWorkspaceBusy(false);
+          }
+        },
+        onSecondary: async () => {
           setIsWorkspaceBusy(true);
           try {
             const draftRes = await runWithGoogleWorkspaceToken((token) =>
@@ -1107,35 +1341,6 @@ export default function App() {
             setIsWorkspaceBusy(false);
           }
         },
-        onSecondary: async () => {
-          setIsWorkspaceBusy(true);
-          try {
-            const sendRes = await runWithGoogleWorkspaceToken((token) =>
-              sendGmailWithAttachment(token, {
-                to: payload.to,
-                subject: payload.subject,
-                body: payload.body,
-                pdfFilename: filename,
-                pdfBlob: blob,
-              })
-            );
-            if (!sendRes) return;
-            if (targetInvoice.id === invoice.id) {
-              await autoSaveExportedInvoice(true);
-            }
-            setWorkspaceBanner({
-              message: `Sent email with ${filename} attached via Gmail.`,
-            });
-            showToast(`Email sent via Gmail with ${filename} attached!`);
-            setConfirmState(null);
-          } catch (err) {
-            showToast(
-              err instanceof Error ? err.message : 'Failed to send Gmail email.'
-            );
-          } finally {
-            setIsWorkspaceBusy(false);
-          }
-        },
       });
     } catch (err) {
       showToast(
@@ -1144,6 +1349,580 @@ export default function App() {
     } finally {
       cleanup();
       setIsExportingPdf(false);
+    }
+  };
+
+  const handleAutoSendEmailApi = async (
+    payload: { to: string; subject: string; body: string },
+    targetInvoice: InvoiceData = invoice
+  ) => {
+    if (!user || !user.emailVerified) {
+      setSignInModalOpen(true);
+      showToast('Sign in with a verified email to use Server Email API dispatch.');
+      return;
+    }
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    let cleanup: () => void = () => {};
+    try {
+      const prepared = await prepareExportElement(targetInvoice);
+      cleanup = prepared.cleanup;
+      const { blob, filename } = await buildInvoicePdfBlob(
+        prepared.element,
+        targetInvoice.invoiceNumber || 'Invoice',
+        { backgroundColor: prepared.bgHex }
+      );
+      const pdfBase64 = await blobToBase64(blob);
+      cleanup();
+      cleanup = () => {};
+
+      setConfirmState({
+        title: 'Auto-Send via Server Email API',
+        description:
+          'Dispatches the email with the PDF attached directly from the configured server email API.',
+        detailItems: [
+          `To: ${payload.to}`,
+          `Subject: ${payload.subject}`,
+          `Attachment: ${filename}`,
+        ],
+        confirmLabel: 'Send Email Now',
+        onConfirm: async () => {
+          setIsWorkspaceBusy(true);
+          try {
+            const idToken = await user.getIdToken();
+            const res = await sendAutomatedEmailPdf(idToken, {
+              to: payload.to,
+              subject: payload.subject,
+              body: payload.body,
+              pdfFilename: filename,
+              pdfBase64,
+              replyTo: targetInvoice.sender.email || user.email || undefined,
+            });
+            await recordDispatchOutcome({
+              targetInvoice,
+              channel: 'email-api',
+              recipient: payload.to,
+              triggerKey: 'manual-single',
+              status: 'sent',
+              messageId: res.messageId,
+            });
+            setWorkspaceBanner({
+              message: `Sent ${filename} automatically via Email API to ${payload.to}.`,
+            });
+            showToast(`Email sent automatically to ${payload.to}!`);
+            setConfirmState(null);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Automated email send failed.';
+            await recordDispatchOutcome({
+              targetInvoice,
+              channel: 'email-api',
+              recipient: payload.to,
+              triggerKey: 'manual-single',
+              status: 'failed',
+              errorSummary: msg,
+            });
+            showToast(msg);
+          } finally {
+            setIsWorkspaceBusy(false);
+          }
+        },
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not prepare email PDF.'
+      );
+    } finally {
+      cleanup();
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleAutoSendWhatsAppApi = async (
+    payload: { toDigits: string; caption: string },
+    targetInvoice: InvoiceData = invoice
+  ) => {
+    if (!user || !user.emailVerified) {
+      setSignInModalOpen(true);
+      showToast('Sign in with a verified email to send via WhatsApp Cloud API.');
+      return;
+    }
+    if (!automationCapabilities.whatsappCloudConfigured) {
+      showToast(
+        'Add WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in Secrets to send WhatsApp PDFs automatically.'
+      );
+      return;
+    }
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    let cleanup: () => void = () => {};
+    try {
+      const prepared = await prepareExportElement(targetInvoice);
+      cleanup = prepared.cleanup;
+      const { blob, filename } = await buildInvoicePdfBlob(
+        prepared.element,
+        targetInvoice.invoiceNumber || 'Invoice',
+        { backgroundColor: prepared.bgHex }
+      );
+      const pdfBase64 = await blobToBase64(blob);
+      cleanup();
+      cleanup = () => {};
+
+      setConfirmState({
+        title: 'Auto-Send WhatsApp PDF via Business Cloud API',
+        description:
+          'Uploads the generated PDF directly to WhatsApp Business Cloud API and delivers it to the client—no opening WhatsApp chat or manual attaching.',
+        detailItems: [
+          `WhatsApp To: +${payload.toDigits}`,
+          `Attachment: ${filename}`,
+        ],
+        confirmLabel: 'Send WhatsApp PDF Now',
+        onConfirm: async () => {
+          setIsWorkspaceBusy(true);
+          try {
+            const idToken = await user.getIdToken();
+            const res = await sendAutomatedWhatsAppPdf(idToken, {
+              toDigits: payload.toDigits,
+              caption: payload.caption,
+              pdfFilename: filename,
+              pdfBase64,
+            });
+            await recordDispatchOutcome({
+              targetInvoice,
+              channel: 'whatsapp-api',
+              recipient: `+${payload.toDigits}`,
+              triggerKey: 'manual-single',
+              status: 'sent',
+              messageId: res.messageId,
+            });
+            setWorkspaceBanner({
+              message: `Sent ${filename} automatically to WhatsApp +${payload.toDigits}.`,
+            });
+            showToast(`WhatsApp PDF sent automatically to +${payload.toDigits}!`);
+            setConfirmState(null);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Automated WhatsApp send failed.';
+            await recordDispatchOutcome({
+              targetInvoice,
+              channel: 'whatsapp-api',
+              recipient: `+${payload.toDigits}`,
+              triggerKey: 'manual-single',
+              status: 'failed',
+              errorSummary: msg,
+            });
+            showToast(msg);
+          } finally {
+            setIsWorkspaceBusy(false);
+          }
+        },
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not prepare WhatsApp PDF.'
+      );
+    } finally {
+      cleanup();
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleRunBatchAutomatedDispatch = async (
+    targets: InvoiceData[],
+    channelMode: BatchDispatchChannel,
+    customNote: string,
+    triggerKeyOrMap: string | Record<string, string> = 'manual-batch'
+  ) => {
+    if (batchProgress?.active || isExportingPdf) return;
+    if (targets.length === 0) {
+      showToast('Select or save at least one open invoice first.');
+      return;
+    }
+
+    const wantsEmail = channelMode === 'email-auto' || channelMode === 'both';
+    const wantsWa = channelMode === 'whatsapp-api' || channelMode === 'both';
+
+    if (wantsWa && !automationCapabilities.whatsappCloudConfigured) {
+      showToast(
+        'WhatsApp Cloud API requires WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID in Secrets. Switching to Email (Auto PDF) works right now.'
+      );
+      return;
+    }
+
+    const useEmailApi =
+      wantsEmail &&
+      automationConfig.preferredEmailEngine === 'email-api' &&
+      automationCapabilities.emailApiConfigured;
+
+    if ((wantsWa || useEmailApi) && (!user || !user.emailVerified)) {
+      setSignInModalOpen(true);
+      showToast('Sign in with a verified email to run server-side automated dispatch.');
+      return;
+    }
+
+    const preparedTargets = targets
+      .map((inv) => {
+        const payloads = buildOpenInvoiceReminderPayloads(
+          inv,
+          defaultCountryCode,
+          customNote
+        );
+        const canEmail = Boolean(wantsEmail && payloads.recipientEmail);
+        const canWa = Boolean(
+          wantsWa &&
+            automationCapabilities.whatsappCloudConfigured &&
+            payloads.recipientPhone?.e164Digits
+        );
+        return { inv, payloads, canEmail, canWa };
+      })
+      .filter((item) => item.canEmail || item.canWa);
+
+    if (preparedTargets.length === 0) {
+      showToast(
+        'None of the target invoices have a valid recipient email or WhatsApp number.'
+      );
+      return;
+    }
+
+    const detailLines = preparedTargets.slice(0, 5).map(({ inv, payloads, canEmail, canWa }) => {
+      const channels = [
+        canEmail ? payloads.recipientEmail : null,
+        canWa ? payloads.recipientPhone?.formatted : null,
+      ]
+        .filter(Boolean)
+        .join(' & ');
+      return `${inv.invoiceNumber || 'Invoice'} → ${channels}`;
+    });
+    if (preparedTargets.length > 5) {
+      detailLines.push(`…and ${preparedTargets.length - 5} more invoices`);
+    }
+
+    setConfirmState({
+      title: `Auto-Send ${preparedTargets.length} ${
+        preparedTargets.length === 1 ? 'Invoice' : 'Invoices'
+      } Automatically`,
+      description:
+        'Generates each invoice PDF automatically and dispatches every message directly in one batch—no drafts or manual attaching.',
+      detailItems: detailLines,
+      confirmLabel: `Send All (${preparedTargets.length})`,
+      onConfirm: async () => {
+        setIsWorkspaceBusy(true);
+        setConfirmState(null);
+
+        let gmailToken: string | null = null;
+        if (wantsEmail && !useEmailApi) {
+          gmailToken = await requestWorkspaceAccessToken();
+          if (!gmailToken) {
+            setIsWorkspaceBusy(false);
+            showToast('Connect Google to auto-send batch emails via Gmail.');
+            return;
+          }
+        }
+
+        const firebaseIdToken =
+          (wantsWa || useEmailApi) && user
+            ? await user.getIdToken().catch(() => null)
+            : null;
+
+        let sentCount = 0;
+        let failedCount = 0;
+        setBatchProgress({
+          active: true,
+          total: preparedTargets.length,
+          completed: 0,
+          sentCount: 0,
+          failedCount: 0,
+          currentLabel: preparedTargets[0].inv.invoiceNumber || 'Starting...',
+        });
+
+        for (let i = 0; i < preparedTargets.length; i += 1) {
+          const { inv, payloads, canEmail, canWa } = preparedTargets[i];
+          const triggerKey =
+            typeof triggerKeyOrMap === 'string'
+              ? triggerKeyOrMap
+              : triggerKeyOrMap[inv.id] || 'scheduled-due';
+          const label = `${inv.invoiceNumber || 'Invoice'} (${
+            inv.client.company || inv.client.name || 'Client'
+          })`;
+          setBatchProgress({
+            active: true,
+            total: preparedTargets.length,
+            completed: i,
+            sentCount,
+            failedCount,
+            currentLabel: label,
+          });
+
+          let cleanup: () => void = () => {};
+          try {
+            const prepared = await prepareExportElement(inv);
+            cleanup = prepared.cleanup;
+            const { blob, filename } = await buildInvoicePdfBlob(
+              prepared.element,
+              inv.invoiceNumber || 'Invoice',
+              { backgroundColor: prepared.bgHex }
+            );
+            cleanup();
+            cleanup = () => {};
+
+            let pdfBase64Cache: string | null = null;
+            const getPdfBase64 = async () => {
+              if (!pdfBase64Cache) {
+                pdfBase64Cache = await blobToBase64(blob);
+              }
+              return pdfBase64Cache;
+            };
+
+            if (canEmail && payloads.recipientEmail) {
+              if (useEmailApi && firebaseIdToken) {
+                const emailRes = await sendAutomatedEmailPdf(firebaseIdToken, {
+                  to: payloads.recipientEmail,
+                  subject: payloads.subject,
+                  body: payloads.reminderText,
+                  pdfFilename: filename,
+                  pdfBase64: await getPdfBase64(),
+                  replyTo: inv.sender.email || user?.email || undefined,
+                });
+                await recordDispatchOutcome({
+                  targetInvoice: inv,
+                  channel: 'email-api',
+                  recipient: payloads.recipientEmail,
+                  triggerKey,
+                  status: 'sent',
+                  messageId: emailRes.messageId,
+                });
+                sentCount += 1;
+              } else if (gmailToken) {
+                try {
+                  const gmailRes = await sendGmailWithAttachment(gmailToken, {
+                    to: payloads.recipientEmail,
+                    subject: payloads.subject,
+                    body: payloads.reminderText,
+                    pdfFilename: filename,
+                    pdfBlob: blob,
+                  });
+                  await recordDispatchOutcome({
+                    targetInvoice: inv,
+                    channel: 'gmail',
+                    recipient: payloads.recipientEmail,
+                    triggerKey,
+                    status: 'sent',
+                    messageId: gmailRes.messageId,
+                  });
+                  sentCount += 1;
+                } catch (gmailErr) {
+                  if (gmailErr instanceof WorkspaceAuthExpiredError) {
+                    const refreshed = await requestWorkspaceAccessToken({
+                      forceRefresh: true,
+                    });
+                    if (!refreshed) throw gmailErr;
+                    gmailToken = refreshed;
+                    const retryRes = await sendGmailWithAttachment(refreshed, {
+                      to: payloads.recipientEmail,
+                      subject: payloads.subject,
+                      body: payloads.reminderText,
+                      pdfFilename: filename,
+                      pdfBlob: blob,
+                    });
+                    await recordDispatchOutcome({
+                      targetInvoice: inv,
+                      channel: 'gmail',
+                      recipient: payloads.recipientEmail,
+                      triggerKey,
+                      status: 'sent',
+                      messageId: retryRes.messageId,
+                    });
+                    sentCount += 1;
+                  } else {
+                    throw gmailErr;
+                  }
+                }
+              }
+            }
+
+            if (canWa && payloads.recipientPhone?.e164Digits && firebaseIdToken) {
+              const waRes = await sendAutomatedWhatsAppPdf(firebaseIdToken, {
+                toDigits: payloads.recipientPhone.e164Digits,
+                caption: payloads.reminderText,
+                pdfFilename: filename,
+                pdfBase64: await getPdfBase64(),
+              });
+              await recordDispatchOutcome({
+                targetInvoice: inv,
+                channel: 'whatsapp-api',
+                recipient: payloads.recipientPhone.formatted,
+                triggerKey,
+                status: 'sent',
+                messageId: waRes.messageId,
+              });
+              sentCount += 1;
+            }
+          } catch (err) {
+            failedCount += 1;
+            const msg = err instanceof Error ? err.message : 'Batch send error';
+            await recordDispatchOutcome({
+              targetInvoice: inv,
+              channel: canWa ? 'whatsapp-api' : useEmailApi ? 'email-api' : 'gmail',
+              recipient:
+                payloads.recipientEmail ||
+                payloads.recipientPhone?.formatted ||
+                '',
+              triggerKey,
+              status: 'failed',
+              errorSummary: msg,
+            });
+          } finally {
+            cleanup();
+          }
+        }
+
+        setBatchProgress(null);
+        setIsWorkspaceBusy(false);
+        const summary =
+          failedCount > 0
+            ? `Automated batch finished: ${sentCount} sent, ${failedCount} failed.`
+            : `Automatically sent all ${sentCount} ${
+                sentCount === 1 ? 'message' : 'messages'
+              } with PDFs attached.`;
+        setWorkspaceBanner({ message: summary });
+        showToast(summary);
+      },
+    });
+  };
+
+  const handleSyncBackgroundSchedule = async (targetInvoices: InvoiceData[]) => {
+    if (!user || !user.emailVerified) {
+      setSignInModalOpen(true);
+      showToast('Sign in with a verified email to enable background auto-sending.');
+      return;
+    }
+    if (
+      !automationCapabilities.emailApiConfigured &&
+      !automationCapabilities.whatsappCloudConfigured
+    ) {
+      showToast(
+        'Configure RESEND_API_KEY or WHATSAPP_ACCESS_TOKEN in Secrets for 24/7 background sending.'
+      );
+      return;
+    }
+
+    const plans = buildServerReminderSchedulePlans(
+      targetInvoices,
+      automationConfig,
+      dispatchLogs,
+      defaultCountryCode
+    );
+    if (plans.length === 0) {
+      showToast('No open invoices with valid due dates and contacts to schedule.');
+      return;
+    }
+
+    const pdfCache = new Map<string, { base64: string; filename: string }>();
+    const serverJobs: Array<{
+      invoiceId: string;
+      invoiceNumber: string;
+      clientLabel: string;
+      channel: 'email-api' | 'whatsapp-api';
+      recipient: string;
+      subject: string;
+      body: string;
+      pdfFilename: string;
+      pdfBase64: string;
+      triggerKey: string;
+      sendAtIso: string;
+    }> = [];
+
+    for (const plan of plans) {
+      let cached = pdfCache.get(plan.invoice.id);
+      if (!cached) {
+        let cleanup: () => void = () => {};
+        try {
+          const prepared = await prepareExportElement(plan.invoice);
+          cleanup = prepared.cleanup;
+          const { blob, filename } = await buildInvoicePdfBlob(
+            prepared.element,
+            plan.invoice.invoiceNumber || 'Invoice',
+            { backgroundColor: prepared.bgHex }
+          );
+          cached = { base64: await blobToBase64(blob), filename };
+          pdfCache.set(plan.invoice.id, cached);
+        } finally {
+          cleanup();
+        }
+      }
+      const clientLabel =
+        plan.invoice.client.company.trim() ||
+        plan.invoice.client.name.trim() ||
+        'Client';
+
+      if (automationCapabilities.emailApiConfigured && plan.recipientEmail) {
+        serverJobs.push({
+          invoiceId: plan.invoice.id,
+          invoiceNumber: plan.invoice.invoiceNumber,
+          clientLabel,
+          channel: 'email-api',
+          recipient: plan.recipientEmail,
+          subject: plan.subject,
+          body: plan.emailBody,
+          pdfFilename: cached.filename,
+          pdfBase64: cached.base64,
+          triggerKey: plan.triggerKey,
+          sendAtIso: plan.sendAtIso,
+        });
+      }
+      if (
+        automationCapabilities.whatsappCloudConfigured &&
+        plan.recipientPhoneDigits
+      ) {
+        serverJobs.push({
+          invoiceId: plan.invoice.id,
+          invoiceNumber: plan.invoice.invoiceNumber,
+          clientLabel,
+          channel: 'whatsapp-api',
+          recipient: plan.recipientPhoneDigits,
+          subject: plan.subject,
+          body: plan.whatsappBody,
+          pdfFilename: cached.filename,
+          pdfBase64: cached.base64,
+          triggerKey: plan.triggerKey,
+          sendAtIso: plan.sendAtIso,
+        });
+      }
+    }
+
+    if (serverJobs.length === 0) {
+      showToast('No matching email or WhatsApp Cloud API recipients found.');
+      return;
+    }
+
+    try {
+      const idToken = await user.getIdToken();
+      const res = await syncScheduledAutomationJobs(idToken, serverJobs);
+      setScheduledServerJobs(res.jobs);
+      showToast(
+        res.runResult.sent > 0
+          ? `Synced ${res.synced.length} automated jobs (${res.runResult.sent} due reminders sent immediately).`
+          : `Scheduled ${res.synced.length} automated reminders for hands-free delivery.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to sync background schedule.'
+      );
+    }
+  };
+
+  const handleCancelScheduledJob = async (jobId: string) => {
+    if (!user || !user.emailVerified) return;
+    try {
+      const idToken = await user.getIdToken();
+      await cancelScheduledAutomationJob(idToken, jobId);
+      const refreshed = await fetchScheduledAutomationJobs(idToken);
+      setScheduledServerJobs(refreshed);
+      showToast('Cancelled scheduled automated reminder.');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not cancel scheduled job.'
+      );
     }
   };
 
@@ -1191,8 +1970,6 @@ export default function App() {
         return;
       }
 
-      // Desktop browser fallback: browser security forbids passing local file paths to wa.me/mailto URLs,
-      // so we download the file (and copy PNG image to clipboard if image card) and open the compose window.
       if (params.format === 'png') {
         try {
           await copyInvoiceImageToClipboard(prepared.element, {
@@ -1240,6 +2017,27 @@ export default function App() {
           to: payloads.recipientEmail || '',
           subject: payloads.subject,
           body: payloads.reminderText,
+        },
+        targetInv
+      );
+      return;
+    }
+    if (channel === 'email-api-pdf') {
+      await handleAutoSendEmailApi(
+        {
+          to: payloads.recipientEmail || '',
+          subject: payloads.subject,
+          body: payloads.reminderText,
+        },
+        targetInv
+      );
+      return;
+    }
+    if (channel === 'whatsapp-api-pdf') {
+      await handleAutoSendWhatsAppApi(
+        {
+          toDigits: payloads.recipientPhone?.e164Digits || '',
+          caption: payloads.reminderText,
         },
         targetInv
       );
@@ -1373,75 +2171,6 @@ export default function App() {
     }
   };
 
-  const handleBackupToGoogleDrive = async () => {
-    if (savedInvoices.length === 0) return;
-    const filename = 'settled-invoices-backup.json';
-    const json = serializeInvoicesBackup({
-      invoices: savedInvoices,
-      bank: savedBank,
-      sender: savedSender,
-    });
-    const blob = new Blob([json], { type: 'application/json' });
-
-    try {
-      const lookup = await runWithGoogleWorkspaceToken(async (token) => {
-        const folderId = await findOrCreateSettledDriveFolder(token);
-        const existing = await findExistingDriveFile(token, folderId, filename);
-        return { folderId, existing };
-      });
-      if (!lookup) return;
-
-      setConfirmState({
-        title: lookup.existing
-          ? 'Update Settled Backup in Google Drive?'
-          : 'Save Settled Backup to Google Drive?',
-        description: `Uploads your ${savedInvoices.length} saved ${
-          savedInvoices.length === 1 ? 'invoice' : 'invoices'
-        } as ${filename} inside your Google Drive "Settled Invoices" folder.`,
-        detailItems: [
-          `File: ${filename}`,
-          `Invoices included: ${savedInvoices.length}`,
-          lookup.existing
-            ? 'Action: Overwrite existing Drive backup'
-            : 'Action: Create Drive backup',
-        ],
-        confirmLabel: lookup.existing ? 'Update Backup' : 'Save Backup to Drive',
-        onConfirm: async () => {
-          setIsWorkspaceBusy(true);
-          try {
-            const res = await runWithGoogleWorkspaceToken((token) =>
-              uploadBlobToGoogleDrive(token, {
-                folderId: lookup.folderId,
-                filename,
-                mimeType: 'application/json',
-                blob,
-                existingFileId: lookup.existing?.id,
-              })
-            );
-            if (!res) return;
-            setWorkspaceBanner({
-              message: `Backed up ${savedInvoices.length} invoices to Google Drive.`,
-              linkUrl: res.webViewLink,
-              linkLabel: 'Open Backup in Drive',
-            });
-            showToast('Backup saved to Google Drive.');
-            setConfirmState(null);
-          } catch (err) {
-            showToast(
-              err instanceof Error ? err.message : 'Google Drive backup failed.'
-            );
-          } finally {
-            setIsWorkspaceBusy(false);
-          }
-        },
-      });
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Could not inspect Google Drive.'
-      );
-    }
-  };
-
   const handlePrintPdf = () => {
     void autoSaveExportedInvoice(false);
     window.print();
@@ -1467,6 +2196,55 @@ export default function App() {
     clearAuthError();
     setWelcomeAuthError(null);
     setSignInModalOpen(true);
+  };
+
+  const handleRefreshAutomationCapabilities = async () => {
+    setIsRefreshingCapabilities(true);
+    try {
+      const caps = await fetchAutomationCapabilities();
+      setAutomationCapabilities(caps);
+      showToast('Refreshed channel connection status.');
+    } finally {
+      setIsRefreshingCapabilities(false);
+    }
+  };
+
+  const handleConnectGmailFromIntegrations = async () => {
+    const token = await requestWorkspaceAccessToken({ forceRefresh: true });
+    if (!token) {
+      throw new Error('Google sign-in or Gmail permission was cancelled.');
+    }
+    showToast('Gmail direct sending is authorized and ready.');
+  };
+
+  const handleTestWhatsAppConnection = async () => {
+    if (!user || !user.emailVerified) {
+      throw new Error('Sign in with a verified account first.');
+    }
+    const idToken = await user.getIdToken();
+    const res = await verifyWhatsAppConnection(idToken);
+    showToast(`WhatsApp Cloud API verified (${res.verifiedName}).`);
+    return res;
+  };
+
+  const handleTestEmailApi = async () => {
+    if (!user || !user.emailVerified) {
+      throw new Error('Sign in with a verified account first.');
+    }
+    const idToken = await user.getIdToken();
+    const res = await sendTestEmailViaApi(idToken);
+    showToast(`Sent test PDF email to ${res.recipient}.`);
+    return res;
+  };
+
+  const handleTestWebhook = async () => {
+    if (!user || !user.emailVerified) {
+      throw new Error('Sign in with a verified account first.');
+    }
+    const idToken = await user.getIdToken();
+    const res = await sendTestWebhook(idToken);
+    showToast(`Webhook verified (HTTP ${res.statusCode}).`);
+    return res;
   };
 
   const handleContinueAsGuest = () => {
@@ -1596,10 +2374,16 @@ export default function App() {
         theme={theme}
         user={user}
         isSigningIn={isSigningIn}
+        hasAnyProApiConnected={Boolean(
+          automationCapabilities.whatsappCloudConfigured ||
+            automationCapabilities.emailApiConfigured ||
+            automationCapabilities.webhookConfigured
+        )}
         onToggleTheme={handleToggleTheme}
         onSignIn={handleOpenSignInModal}
         onSignOut={() => void handleSignOutToWelcome()}
         onSelectView={setView}
+        onOpenIntegrations={() => setIntegrationsModalOpen(true)}
         onNewBlank={handleCreateBlank}
         onLoadCreatorSample={handleLoadCreatorSample}
         onLoadBusinessSample={handleLoadBusinessSample}
@@ -1654,13 +2438,24 @@ export default function App() {
         {syncWarning && (
           <div
             role="alert"
-            className="no-print mb-5 px-4 py-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 text-xs"
+            className="no-print mb-5 px-4 py-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs"
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               <span>{syncWarning}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {syncWarning.toLowerCase().includes('permissions') && firebaseProjectId && (
+                <a
+                  href={`https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${encodeURIComponent(configuredDatabaseId)}/rules`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[28px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md border border-amber-300 dark:border-amber-700 bg-white/80 dark:bg-slate-900/80 hover:bg-white text-amber-950 dark:text-amber-100"
+                >
+                  Open DB Rules
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                </a>
+              )}
               {user && user.emailVerified && unsyncedIds.length > 0 && (
                 <button
                   type="button"
@@ -1715,6 +2510,62 @@ export default function App() {
           </div>
         )}
 
+        {dueCandidates.length > 0 && (
+          <div
+            role="region"
+            aria-label="Automated reminders due"
+            className="no-print mb-5 px-4 py-3 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/30 text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2.5">
+              <Zap className="w-4 h-4 shrink-0 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+              <span>
+                <strong>
+                  {dueCandidates.length}{' '}
+                  {dueCandidates.length === 1
+                    ? 'payment reminder is'
+                    : 'payment reminders are'}{' '}
+                  due
+                </strong>{' '}
+                under your automation schedule (PDFs will be attached automatically).
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(batchProgress?.active || isExportingPdf)}
+                onClick={() => {
+                  const triggerMap: Record<string, string> = {};
+                  for (const item of dueCandidates) {
+                    triggerMap[item.invoice.id] = item.triggerKey;
+                  }
+                  const mode: BatchDispatchChannel =
+                    automationCapabilities.whatsappCloudConfigured &&
+                    automationConfig.preferredWhatsAppEngine === 'whatsapp-api'
+                      ? 'both'
+                      : 'email-auto';
+                  void handleRunBatchAutomatedDispatch(
+                    dueCandidates.map((d) => d.invoice),
+                    mode,
+                    automationConfig.customFollowUpNote,
+                    triggerMap
+                  );
+                }}
+                className="min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 font-semibold rounded-md bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                Auto-Send Due ({dueCandidates.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('saved')}
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-100 dark:hover:bg-blue-900/40 cursor-pointer"
+              >
+                Review Queue
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
           {/* Left Pane: Guided 4-Step Wizard or Saved Invoices */}
           <div className="no-print lg:col-span-5">
@@ -1727,7 +2578,6 @@ export default function App() {
                 onSaveBankDefaults={handleSaveBankAndSenderDefaults}
                 onSaveInvoiceToHistory={handleSaveToHistory}
                 onDownloadPdf={() => handleSavePdfToDevice(invoice)}
-                onSaveToGoogleDrive={() => handleSavePdfToDrive(invoice)}
                 onSendGmailWithAttachment={(payload) =>
                   handleSendGmailWithAttachment(payload, invoice)
                 }
@@ -1739,6 +2589,16 @@ export default function App() {
                 isExportingPdf={isExportingPdf}
                 defaultCountryCode={defaultCountryCode}
                 onChangeDefaultCountryCode={handleCountryCodeChange}
+                automationCapabilities={automationCapabilities}
+                automationConfig={automationConfig}
+                onUpdateAutomationConfig={handleUpdateAutomationConfig}
+                onAutoSendEmailApi={(payload) =>
+                  handleAutoSendEmailApi(payload, invoice)
+                }
+                onAutoSendWhatsAppApi={(payload) =>
+                  handleAutoSendWhatsAppApi(payload, invoice)
+                }
+                onOpenIntegrations={() => setIntegrationsModalOpen(true)}
               />
             ) : (
               <SavedInvoicesPanel
@@ -1749,20 +2609,29 @@ export default function App() {
                 activeInvoiceId={invoice.id}
                 defaultCountryCode={defaultCountryCode}
                 isExportingPdf={isExportingPdf}
+                automationConfig={automationConfig}
+                automationCapabilities={automationCapabilities}
+                dispatchLogs={dispatchLogs}
+                dueCandidates={dueCandidates}
+                scheduledServerJobs={scheduledServerJobs}
+                batchProgress={batchProgress}
+                onUpdateAutomationConfig={handleUpdateAutomationConfig}
+                onSyncBackgroundSchedule={handleSyncBackgroundSchedule}
+                onCancelScheduledJob={handleCancelScheduledJob}
+                onRunBatchAutomatedDispatch={handleRunBatchAutomatedDispatch}
                 onRetryCloudSync={handleRetryCloudSync}
                 onExportDeviceBackup={handleExportDeviceBackup}
                 onImportDeviceBackup={handleImportDeviceBackup}
-                onBackupToGoogleDrive={handleBackupToGoogleDrive}
                 onDispatchReminderWithAttachment={
                   handleDispatchReminderWithAttachment
                 }
                 onSaveInvoicePdfToDevice={handleSavePdfToDevice}
-                onSaveInvoicePdfToDrive={handleSavePdfToDrive}
                 onLoadInvoice={handleLoadSavedInvoice}
                 onDuplicateInvoice={handleDuplicateSaved}
                 onDeleteInvoice={handleDeleteSaved}
                 onUpdateStatus={handleUpdateSavedStatus}
                 onCreateBlank={handleCreateBlank}
+                onOpenIntegrations={() => setIntegrationsModalOpen(true)}
               />
             )}
           </div>
@@ -1875,6 +2744,20 @@ export default function App() {
         onEmailSignIn={handleModalEmailSignIn}
         onEmailRegister={handleModalEmailRegister}
         onContinueOnDevice={handleContinueAsGuest}
+      />
+
+      <IntegrationsModal
+        open={integrationsModalOpen}
+        user={user}
+        capabilities={automationCapabilities}
+        isRefreshing={isRefreshingCapabilities}
+        onClose={() => setIntegrationsModalOpen(false)}
+        onRefreshCapabilities={handleRefreshAutomationCapabilities}
+        onConnectGmail={handleConnectGmailFromIntegrations}
+        onTestWhatsApp={handleTestWhatsAppConnection}
+        onTestEmailApi={handleTestEmailApi}
+        onTestWebhook={handleTestWebhook}
+        onOpenSignIn={handleOpenSignInModal}
       />
 
       <WorkspaceConfirmDialog

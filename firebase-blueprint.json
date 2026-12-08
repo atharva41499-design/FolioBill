@@ -310,6 +310,150 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AutomationConfig": {
+      "title": "AutomationConfig",
+      "description": "User automation rules for auto-sending invoices and scheduled payment reminders.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "autoSendOnFinalize": { "type": "boolean" },
+        "enableScheduledReminders": { "type": "boolean" },
+        "remindOnDueDate": { "type": "boolean" },
+        "remind3DaysOverdue": { "type": "boolean" },
+        "remind7DaysOverdue": { "type": "boolean" },
+        "preferredEmailEngine": {
+          "type": "string",
+          "enum": ["gmail", "email-api"],
+          "maxLength": 24
+        },
+        "preferredWhatsAppEngine": {
+          "type": "string",
+          "enum": ["whatsapp-api", "manual"],
+          "maxLength": 24
+        },
+        "autoIncludePdf": { "type": "boolean" },
+        "customFollowUpNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "autoSendOnFinalize",
+        "enableScheduledReminders",
+        "remindOnDueDate",
+        "remind3DaysOverdue",
+        "remind7DaysOverdue",
+        "preferredEmailEngine",
+        "preferredWhatsAppEngine",
+        "autoIncludePdf",
+        "customFollowUpNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DispatchLog": {
+      "title": "DispatchLog",
+      "description": "Immutable per-dispatch delivery record for automated invoice and reminder sends.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["gmail", "email-api", "whatsapp-api", "share"],
+          "maxLength": 24
+        },
+        "recipient": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "triggerKey": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "failed"],
+          "maxLength": 16
+        },
+        "messageId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "errorSummary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "dispatchedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "invoiceId",
+        "invoiceNumber",
+        "channel",
+        "recipient",
+        "triggerKey",
+        "status",
+        "messageId",
+        "errorSummary",
+        "dispatchedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -320,6 +464,14 @@
     "/users/{userId}/private/{settingsId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
       "description": "Private user bank defaults, sender branding profile, and workspace preferences."
+    },
+    "/users/{userId}/automation/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutomationConfig" },
+      "description": "User automation rules and schedule preferences isolated to owner."
+    },
+    "/users/{userId}/dispatches/{dispatchId}": {
+      "schema": { "$ref": "#/entities/DispatchLog" },
+      "description": "Immutable delivery records for automated invoice/reminder dispatches."
     },
     "/users/{userId}/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },

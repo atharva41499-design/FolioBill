@@ -70,7 +70,7 @@ export function SignInModal({
               Choose how to sign in &amp; save
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Works with Gmail, Google Drive, Apple / iCloud email, or strictly on your device.
+              Sign in with Gmail, Apple, or any email to sync saved invoices inside the app, or save only on this device.
             </p>
           </div>
           <button

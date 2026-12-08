@@ -5,20 +5,11 @@ export class WorkspaceAuthExpiredError extends Error {
   }
 }
 
-export interface DriveUploadResult {
-  fileId: string;
-  name: string;
-  webViewLink: string;
-  updatedExisting: boolean;
-}
-
 export interface GmailDraftResult {
   draftId: string;
   messageId: string;
   gmailDraftUrl: string;
 }
-
-const DRIVE_FOLDER_NAME = 'Settled Invoices';
 
 function encodeUint8ArrayToBase64(bytes: Uint8Array): string {
   if (typeof Buffer !== 'undefined') {
@@ -121,138 +112,6 @@ async function assertGoogleResponseOk(res: Response, fallbackMsg: string) {
     // ignore parse failures
   }
   throw new Error(detail);
-}
-
-export async function findOrCreateSettledDriveFolder(
-  accessToken: string
-): Promise<string> {
-  const q = encodeURIComponent(
-    `name = '${DRIVE_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
-  );
-  const searchRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&spaces=drive`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }
-  );
-  await assertGoogleResponseOk(
-    searchRes,
-    'Could not look up your Google Drive folder.'
-  );
-  const searchJson = (await searchRes.json()) as {
-    files?: Array<{ id: string; name: string }>;
-  };
-  if (searchJson.files && searchJson.files.length > 0) {
-    return searchJson.files[0].id;
-  }
-
-  const createRes = await fetch(
-    'https://www.googleapis.com/drive/v3/files?fields=id,name',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: DRIVE_FOLDER_NAME,
-        mimeType: 'application/vnd.google-apps.folder',
-      }),
-    }
-  );
-  await assertGoogleResponseOk(
-    createRes,
-    'Could not create the Settled Invoices folder in Google Drive.'
-  );
-  const created = (await createRes.json()) as { id: string };
-  return created.id;
-}
-
-export async function findExistingDriveFile(
-  accessToken: string,
-  folderId: string,
-  filename: string
-): Promise<{ id: string; name: string; webViewLink?: string } | null> {
-  const escapedName = filename.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const q = encodeURIComponent(
-    `name = '${escapedName}' and '${folderId}' in parents and trashed = false`
-  );
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,webViewLink)&spaces=drive`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }
-  );
-  await assertGoogleResponseOk(res, 'Could not inspect Google Drive files.');
-  const json = (await res.json()) as {
-    files?: Array<{ id: string; name: string; webViewLink?: string }>;
-  };
-  return json.files?.[0] ?? null;
-}
-
-export async function uploadBlobToGoogleDrive(
-  accessToken: string,
-  params: {
-    folderId: string;
-    filename: string;
-    mimeType: string;
-    blob: Blob;
-    existingFileId?: string;
-  }
-): Promise<DriveUploadResult> {
-  const boundary = `settled_drive_${Date.now().toString(36)}`;
-  const metadata = params.existingFileId
-    ? { name: params.filename, mimeType: params.mimeType }
-    : {
-        name: params.filename,
-        mimeType: params.mimeType,
-        parents: [params.folderId],
-      };
-
-  const fileBuffer = await params.blob.arrayBuffer();
-  const encoder = new TextEncoder();
-  const preamble = encoder.encode(
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(
-      metadata
-    )}\r\n--${boundary}\r\nContent-Type: ${params.mimeType}\r\n\r\n`
-  );
-  const closing = encoder.encode(`\r\n--${boundary}--`);
-  const multipartBlob = new Blob([preamble, fileBuffer, closing], {
-    type: `multipart/related; boundary=${boundary}`,
-  });
-
-  const url = params.existingFileId
-    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(
-        params.existingFileId
-      )}?uploadType=multipart&fields=id,name,webViewLink`
-    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink';
-
-  const res = await fetch(url, {
-    method: params.existingFileId ? 'PATCH' : 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
-    },
-    body: multipartBlob,
-  });
-
-  await assertGoogleResponseOk(
-    res,
-    'Could not save the file to Google Drive.'
-  );
-  const uploaded = (await res.json()) as {
-    id: string;
-    name: string;
-    webViewLink?: string;
-  };
-  return {
-    fileId: uploaded.id,
-    name: uploaded.name || params.filename,
-    webViewLink:
-      uploaded.webViewLink ||
-      `https://drive.google.com/file/d/${uploaded.id}/view`,
-    updatedExisting: Boolean(params.existingFileId),
-  };
 }
 
 export async function createGmailDraftWithAttachment(

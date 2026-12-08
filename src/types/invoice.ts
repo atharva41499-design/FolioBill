@@ -138,3 +138,66 @@ export interface ContactExtractionResult {
   primaryEmail: string | null;
   primaryPhone: DetectedPhone | null;
 }
+
+export type PreferredEmailEngine = 'gmail' | 'email-api';
+export type PreferredWhatsAppEngine = 'whatsapp-api' | 'manual';
+
+export interface AutomationConfig {
+  autoSendOnFinalize: boolean;
+  enableScheduledReminders: boolean;
+  remindOnDueDate: boolean;
+  remind3DaysOverdue: boolean;
+  remind7DaysOverdue: boolean;
+  preferredEmailEngine: PreferredEmailEngine;
+  preferredWhatsAppEngine: PreferredWhatsAppEngine;
+  autoIncludePdf: boolean;
+  customFollowUpNote: string;
+}
+
+export type DispatchChannel = 'gmail' | 'email-api' | 'whatsapp-api' | 'share';
+
+export interface DispatchLogEntry {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  channel: DispatchChannel;
+  recipient: string;
+  triggerKey: string;
+  status: 'sent' | 'failed';
+  messageId: string;
+  errorSummary: string;
+  dispatchedAtIso: string;
+}
+
+export interface AutomationCapabilities {
+  whatsappCloudConfigured: boolean;
+  whatsappPhoneIdMasked?: string;
+  whatsappApiVersion?: string;
+  emailApiConfigured: boolean;
+  emailFromMasked?: string;
+  webhookConfigured?: boolean;
+  schedulerActive: boolean;
+}
+
+export interface ScheduledServerJobSummary {
+  id: string;
+  ownerUid: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  clientLabel: string;
+  channel: 'email-api' | 'whatsapp-api';
+  recipient: string;
+  subject: string;
+  body: string;
+  pdfFilename: string;
+  triggerKey: string;
+  sendAtIso: string;
+  status: 'scheduled' | 'processing' | 'sent' | 'failed' | 'cancelled';
+  attempts: number;
+  lastError?: string;
+  messageId?: string;
+  sentAtIso?: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+

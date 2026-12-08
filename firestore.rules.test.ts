@@ -605,13 +605,14 @@ test('firestore.rules covers all blueprint collections and enforces Eight Pillar
   assert.ok(rules.includes('function isValidId(id)'), 'Must define isValidId');
   assert.ok(rules.includes('isValidId(invoiceId)'), 'Must validate invoiceId path');
   assert.ok(rules.includes('isValidId(itemId)'), 'Must validate itemId path');
-  assert.ok(rules.includes('function isRecentServerTime(ts)'), 'Must define isRecentServerTime');
-  assert.ok(rules.includes('isRecentServerTime(incoming().createdAt)'), 'Must enforce server timestamp window on create');
-  assert.ok(rules.includes('isRecentServerTime(incoming().updatedAt)'), 'Must enforce server timestamp window on update');
+  assert.ok(rules.includes('incoming().createdAt == request.time'), 'Must enforce strict server timestamp on create');
+  assert.ok(rules.includes('incoming().updatedAt == request.time'), 'Must enforce strict server timestamp on update');
 
   for (const helper of [
     'isValidUserAccount',
     'isValidUserSettings',
+    'isValidAutomationConfig',
+    'isValidDispatchLog',
     'isValidInvoice',
     'isValidLineItem',
     'parentInvoiceOwnedAfter',
@@ -1305,3 +1306,13 @@ test('5. Authenticated user attempting to access (get/list/delete) another user 
     false
   );
 });
+
+test('6. AutomationConfig and immutable DispatchLog rules enforce schema, ownership, and update restrictions', () => {
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+  assert.ok(rules.includes('match /automation/{ruleId}'));
+  assert.ok(rules.includes('match /dispatches/{dispatchId}'));
+  assert.ok(rules.includes("allow update: if false;"));
+  assert.ok(rules.includes("'preferredEmailEngine',"));
+  assert.ok(rules.includes("'preferredWhatsAppEngine',"));
+});
+

@@ -9,26 +9,29 @@ import {
   Download,
   Eye,
   EyeOff,
-  HardDrive,
   Image as ImageIcon,
   Info,
   Lock,
-  Mail,
   MessageCircle,
   Palette,
+  Plug,
   Plus,
   Printer,
   QrCode,
+  Send,
   Share2,
   Sparkles,
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { ACCENT_COLORS, TEMPLATE_OPTIONS } from '../data/presets';
 import type {
   AccentColorId,
+  AutomationCapabilities,
+  AutomationConfig,
   CurrencyCode,
   GstRegime,
   InvoiceData,
@@ -70,7 +73,6 @@ interface GuidedInvoiceWizardProps {
   onSaveBankDefaults: (options?: { fromNextButton?: boolean }) => void;
   onSaveInvoiceToHistory: () => void;
   onDownloadPdf: () => Promise<void>;
-  onSaveToGoogleDrive: () => Promise<void>;
   onSendGmailWithAttachment: (payload: {
     to: string;
     subject: string;
@@ -88,6 +90,19 @@ interface GuidedInvoiceWizardProps {
   isExportingPdf: boolean;
   defaultCountryCode: string;
   onChangeDefaultCountryCode: (code: string) => void;
+  automationCapabilities: AutomationCapabilities;
+  automationConfig: AutomationConfig;
+  onUpdateAutomationConfig: (next: AutomationConfig) => void;
+  onAutoSendEmailApi: (payload: {
+    to: string;
+    subject: string;
+    body: string;
+  }) => Promise<void>;
+  onAutoSendWhatsAppApi: (payload: {
+    toDigits: string;
+    caption: string;
+  }) => Promise<void>;
+  onOpenIntegrations: () => void;
 }
 
 const STEPS: Array<{ id: WizardStep; title: string }> = [
@@ -194,7 +209,6 @@ export function GuidedInvoiceWizard({
   onSaveBankDefaults,
   onSaveInvoiceToHistory,
   onDownloadPdf,
-  onSaveToGoogleDrive,
   onSendGmailWithAttachment,
   onShareAttachmentToChannel,
   onSharePdfFile,
@@ -202,6 +216,12 @@ export function GuidedInvoiceWizard({
   isExportingPdf,
   defaultCountryCode,
   onChangeDefaultCountryCode,
+  automationCapabilities,
+  automationConfig,
+  onUpdateAutomationConfig,
+  onAutoSendEmailApi,
+  onAutoSendWhatsAppApi,
+  onOpenIntegrations,
 }: GuidedInvoiceWizardProps) {
   const [showExtraSender, setShowExtraSender] = useState(false);
   const [showBriefParser, setShowBriefParser] = useState(false);
@@ -2037,10 +2057,10 @@ export function GuidedInvoiceWizard({
 
             <hr className="border-slate-100 dark:border-slate-800" />
 
-            {/* Export PDF + Google Drive + Share + Save */}
+            {/* Export PDF + Share + Save */}
             <div className="space-y-3">
               <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Save to Device, Google Drive &amp; History
+                Save to Device &amp; App History
               </span>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -2051,15 +2071,6 @@ export function GuidedInvoiceWizard({
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
                   {isExportingPdf ? 'Preparing PDF...' : 'Save PDF to Device'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onSaveToGoogleDrive()}
-                  disabled={isExportingPdf}
-                  className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <HardDrive className="w-4 h-4" aria-hidden="true" />
-                  Save to Drive
                 </button>
                 <button
                   type="button"
@@ -2095,15 +2106,31 @@ export function GuidedInvoiceWizard({
 
             <hr className="border-slate-100 dark:border-slate-800" />
 
-            {/* Real Invoice Sharing with Attachment via Email & WhatsApp */}
+            {/* Automated Invoice Dispatch via Email & WhatsApp */}
             <div className="space-y-4">
-              <div>
-                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Send Invoice WITH Attachment via Email &amp; WhatsApp
-                </span>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Attaches your actual PDF (or image card) directly into Gmail, Apple Mail, or WhatsApp share sheet—with fallback download on desktop browsers.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Auto-Send Invoice (PDF Attached Automatically)
+                  </span>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Generates your PDF and dispatches it directly—no manual file attaching.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={automationConfig.enableScheduledReminders}
+                    onChange={(e) =>
+                      onUpdateAutomationConfig({
+                        ...automationConfig,
+                        enableScheduledReminders: e.target.checked,
+                      })
+                    }
+                    className="w-3.5 h-3.5 rounded border-slate-300"
+                  />
+                  Auto-schedule follow-ups
+                </label>
               </div>
 
               {/* Email row */}
@@ -2128,18 +2155,50 @@ export function GuidedInvoiceWizard({
                   <button
                     type="button"
                     disabled={!emailValid || isExportingPdf}
-                    onClick={() =>
-                      void onSendGmailWithAttachment({
-                        to: emailPayload.to,
-                        subject: emailPayload.subject,
-                        body: emailPayload.body,
-                      })
-                    }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    onClick={() => {
+                      if (
+                        automationConfig.preferredEmailEngine === 'email-api' &&
+                        automationCapabilities.emailApiConfigured
+                      ) {
+                        void onAutoSendEmailApi({
+                          to: emailPayload.to,
+                          subject: emailPayload.subject,
+                          body: emailPayload.body,
+                        });
+                      } else {
+                        void onSendGmailWithAttachment({
+                          to: emailPayload.to,
+                          subject: emailPayload.subject,
+                          body: emailPayload.body,
+                        });
+                      }
+                    }}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-40 cursor-pointer"
                   >
-                    <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                    Gmail (PDF Attached)
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    {automationConfig.preferredEmailEngine === 'email-api' &&
+                    automationCapabilities.emailApiConfigured
+                      ? 'Auto-Send via Email API + PDF'
+                      : 'Auto-Send via Gmail + PDF'}
                   </button>
+                  {automationCapabilities.emailApiConfigured &&
+                    automationConfig.preferredEmailEngine !== 'email-api' && (
+                      <button
+                        type="button"
+                        disabled={!emailValid || isExportingPdf}
+                        onClick={() =>
+                          void onAutoSendEmailApi({
+                            to: emailPayload.to,
+                            subject: emailPayload.subject,
+                            body: emailPayload.body,
+                          })
+                        }
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
+                      >
+                        <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                        Email API
+                      </button>
+                    )}
                   <button
                     type="button"
                     disabled={!emailValid || isExportingPdf}
@@ -2152,9 +2211,9 @@ export function GuidedInvoiceWizard({
                         format: 'pdf',
                       })
                     }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
                   >
-                    Share PDF to Mail / iCloud
+                    Mail App Fallback
                   </button>
                   <button
                     type="button"
@@ -2174,7 +2233,7 @@ export function GuidedInvoiceWizard({
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                        Copy Cover Note
+                        Copy Note
                       </>
                     )}
                   </button>
@@ -2224,7 +2283,40 @@ export function GuidedInvoiceWizard({
                     </select>
                   </div>
                 </div>
+
+                {!automationCapabilities.whatsappCloudConfigured && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2">
+                    <span>
+                      Personal browser WhatsApp links cannot attach PDFs or auto-send on their own. Connect Meta WhatsApp Cloud API or Webhooks for direct sending.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenIntegrations}
+                      className="inline-flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      <Plug className="w-3 h-3" aria-hidden="true" />
+                      Connect WhatsApp / Pro APIs
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2">
+                  {automationCapabilities.whatsappCloudConfigured && (
+                    <button
+                      type="button"
+                      disabled={!waPayload.phoneDigits || isExportingPdf}
+                      onClick={() =>
+                        void onAutoSendWhatsAppApi({
+                          toDigits: waPayload.phoneDigits,
+                          caption: waPayload.message,
+                        })
+                      }
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                      Auto-Send WhatsApp + PDF Now
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isExportingPdf}
@@ -2237,10 +2329,14 @@ export function GuidedInvoiceWizard({
                         format: 'pdf',
                       })
                     }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                    className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
+                      automationCapabilities.whatsappCloudConfigured
+                        ? 'border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        : 'text-white bg-emerald-700 hover:bg-emerald-800'
+                    }`}
                   >
                     <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    Send PDF to WhatsApp
+                    Manual WhatsApp Fallback (PDF)
                   </button>
                   <button
                     type="button"
@@ -2256,7 +2352,7 @@ export function GuidedInvoiceWizard({
                     }
                     className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                   >
-                    Send Image Card (.png)
+                    Manual Image Card (.png)
                   </button>
                 </div>
               </div>

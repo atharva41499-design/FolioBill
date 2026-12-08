@@ -16,13 +16,17 @@ import {
 } from 'firebase/firestore';
 import { EMPTY_BANK_DETAILS, EMPTY_SENDER_PROFILE } from '../data/presets';
 import type {
+  AutomationConfig,
   BankDetails,
+  DispatchChannel,
+  DispatchLogEntry,
   InvoiceData,
   InvoiceStatus,
   LineItem,
   SenderProfile,
   ThemeMode,
 } from '../types/invoice';
+import { normalizeAutomationConfig } from '../utils/storage';
 import { normalizeHexColor } from '../utils/colorPalette';
 import {
   OperationType,
@@ -735,3 +739,148 @@ export async function deleteInvoiceFromFirestore(
     handleFirestoreError(error, activeOperation, activePath);
   }
 }
+
+export async function loadAutomationConfigFromFirestore(
+  uid: string
+): Promise<AutomationConfig | null> {
+  const safeUid = sanitizeId(uid, 'user');
+  const path = `users/${safeUid}/automation/default`;
+  const ref = doc(db, 'users', safeUid, 'automation', 'default');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return normalizeAutomationConfig({
+      autoSendOnFinalize: Boolean(data.autoSendOnFinalize),
+      enableScheduledReminders: Boolean(data.enableScheduledReminders),
+      remindOnDueDate: Boolean(data.remindOnDueDate),
+      remind3DaysOverdue: Boolean(data.remind3DaysOverdue),
+      remind7DaysOverdue: Boolean(data.remind7DaysOverdue),
+      preferredEmailEngine:
+        data.preferredEmailEngine === 'email-api' ? 'email-api' : 'gmail',
+      preferredWhatsAppEngine:
+        data.preferredWhatsAppEngine === 'manual' ? 'manual' : 'whatsapp-api',
+      autoIncludePdf: Boolean(data.autoIncludePdf),
+      customFollowUpNote: String(data.customFollowUpNote || ''),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveAutomationConfigToFirestore(
+  uid: string,
+  config: AutomationConfig
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const ruleId = 'default';
+  const path = `users/${safeUid}/automation/${ruleId}`;
+  const ref = doc(db, 'users', safeUid, 'automation', ruleId);
+  const clean = normalizeAutomationConfig(config);
+
+  const mutableFields = {
+    autoSendOnFinalize: clean.autoSendOnFinalize,
+    enableScheduledReminders: clean.enableScheduledReminders,
+    remindOnDueDate: clean.remindOnDueDate,
+    remind3DaysOverdue: clean.remind3DaysOverdue,
+    remind7DaysOverdue: clean.remind7DaysOverdue,
+    preferredEmailEngine: clean.preferredEmailEngine,
+    preferredWhatsAppEngine: clean.preferredWhatsAppEngine,
+    autoIncludePdf: clean.autoIncludePdf,
+    customFollowUpNote: clamp(clean.customFollowUpNote, 500),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, mutableFields);
+    } else {
+      await setDoc(ref, {
+        id: ruleId,
+        ownerId: safeUid,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+const VALID_DISPATCH_CHANNELS: readonly DispatchChannel[] = [
+  'gmail',
+  'email-api',
+  'whatsapp-api',
+  'share',
+];
+
+export async function loadDispatchLogsFromFirestore(
+  uid: string
+): Promise<DispatchLogEntry[]> {
+  const safeUid = sanitizeId(uid, 'user');
+  const colPath = `users/${safeUid}/dispatches`;
+  const q = query(
+    collection(db, 'users', safeUid, 'dispatches'),
+    where('ownerId', '==', safeUid)
+  );
+  try {
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          invoiceId: String(data.invoiceId || ''),
+          invoiceNumber: String(data.invoiceNumber || ''),
+          channel: sanitizeEnum(
+            data.channel,
+            VALID_DISPATCH_CHANNELS,
+            'gmail'
+          ),
+          recipient: String(data.recipient || ''),
+          triggerKey: String(data.triggerKey || ''),
+          status: data.status === 'failed' ? 'failed' : 'sent',
+          messageId: String(data.messageId || ''),
+          errorSummary: String(data.errorSummary || ''),
+          dispatchedAtIso: String(data.dispatchedAtIso || ''),
+        } satisfies DispatchLogEntry;
+      })
+      .sort((a, b) => b.dispatchedAtIso.localeCompare(a.dispatchedAtIso));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function recordDispatchLogInFirestore(
+  uid: string,
+  entry: DispatchLogEntry
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const dispatchId = sanitizeId(entry.id, 'disp');
+  const safeInvoiceId = sanitizeId(entry.invoiceId, 'inv');
+  const path = `users/${safeUid}/dispatches/${dispatchId}`;
+  const ref = doc(db, 'users', safeUid, 'dispatches', dispatchId);
+  const channel = sanitizeEnum(entry.channel, VALID_DISPATCH_CHANNELS, 'gmail');
+
+  try {
+    await setDoc(ref, {
+      id: dispatchId,
+      ownerId: safeUid,
+      invoiceId: safeInvoiceId,
+      invoiceNumber: clamp(entry.invoiceNumber, 64),
+      channel,
+      recipient: clamp(entry.recipient, 200),
+      triggerKey: clamp(entry.triggerKey, 64),
+      status: entry.status === 'failed' ? 'failed' : 'sent',
+      messageId: clamp(entry.messageId, 200),
+      errorSummary: clamp(entry.errorSummary, 300),
+      dispatchedAtIso: clamp(entry.dispatchedAtIso, 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+

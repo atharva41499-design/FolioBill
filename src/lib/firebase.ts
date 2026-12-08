@@ -4,7 +4,6 @@ import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const GOOGLE_WORKSPACE_SCOPES = [
-  'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/gmail.compose',
 ] as const;
 
@@ -12,6 +11,7 @@ const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Always pass firestoreDatabaseId from firebase-applet-config.json when defined
 const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const firebaseProjectId = (firebaseConfig as { projectId?: string }).projectId || '';
 export const configuredDatabaseId = configuredDbId || '(default)';
 export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
 export const auth = getAuth(app);

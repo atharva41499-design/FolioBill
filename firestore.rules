@@ -31,12 +31,6 @@ service cloud.firestore {
         && request.auth.uid == userId;
     }
 
-    function isRecentServerTime(ts) {
-      return ts is timestamp
-        && ts >= request.time - duration.value(5, 'm')
-        && ts <= request.time + duration.value(5, 'm');
-    }
-
     // --- Nested Map Validation Blueprints ---
     function isValidBankMap(bank) {
       return bank is map
@@ -184,6 +178,66 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAutomationConfig(data, userId, ruleId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
+          'remindOnDueDate', 'remind3DaysOverdue', 'remind7DaysOverdue',
+          'preferredEmailEngine', 'preferredWhatsAppEngine', 'autoIncludePdf',
+          'customFollowUpNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
+          'remindOnDueDate', 'remind3DaysOverdue', 'remind7DaysOverdue',
+          'preferredEmailEngine', 'preferredWhatsAppEngine', 'autoIncludePdf',
+          'customFollowUpNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == ruleId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.autoSendOnFinalize is bool
+        && data.enableScheduledReminders is bool
+        && data.remindOnDueDate is bool
+        && data.remind3DaysOverdue is bool
+        && data.remind7DaysOverdue is bool
+        && data.preferredEmailEngine is string && data.preferredEmailEngine.size() <= 24 && (data.preferredEmailEngine in ['gmail', 'email-api'])
+        && data.preferredWhatsAppEngine is string && data.preferredWhatsAppEngine.size() <= 24 && (data.preferredWhatsAppEngine in ['whatsapp-api', 'manual'])
+        && data.autoIncludePdf is bool
+        && data.customFollowUpNote is string && data.customFollowUpNote.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDispatchLog(data, userId, dispatchId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'invoiceId', 'invoiceNumber', 'channel',
+          'recipient', 'triggerKey', 'status', 'messageId',
+          'errorSummary', 'dispatchedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'invoiceId', 'invoiceNumber', 'channel',
+          'recipient', 'triggerKey', 'status', 'messageId',
+          'errorSummary', 'dispatchedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == dispatchId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.invoiceId)
+        && data.invoiceNumber is string && data.invoiceNumber.size() <= 64
+        && data.channel is string && data.channel.size() <= 24 && (data.channel in ['gmail', 'email-api', 'whatsapp-api', 'share'])
+        && data.recipient is string && data.recipient.size() <= 200
+        && data.triggerKey is string && data.triggerKey.size() <= 64
+        && data.status is string && data.status.size() <= 16 && (data.status in ['sent', 'failed'])
+        && data.messageId is string && data.messageId.size() <= 200
+        && data.errorSummary is string && data.errorSummary.size() <= 300
+        && data.dispatchedAtIso is string && data.dispatchedAtIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function parentInvoiceOwned(userId, invoiceId) {
       return exists(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId))
         && get(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
@@ -207,14 +261,14 @@ service cloud.firestore {
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserAccount(incoming(), userId)
-        && isRecentServerTime(incoming().createdAt)
-        && isRecentServerTime(incoming().updatedAt);
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
       allow update: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserAccount(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && isRecentServerTime(incoming().updatedAt)
+        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
 
@@ -226,17 +280,61 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(settingsId)
           && isValidUserSettings(incoming(), userId)
-          && isRecentServerTime(incoming().createdAt)
-          && isRecentServerTime(incoming().updatedAt);
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(settingsId)
           && isValidUserSettings(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
-          && isRecentServerTime(incoming().updatedAt)
+          && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['defaultCountryCode', 'themePreference', 'bank', 'sender', 'updatedAt']);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingsId);
+      }
+
+      // --- User Automation Rules & Follow-up Schedules ---
+      match /automation/{ruleId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(ruleId);
+        allow list: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(ruleId)
+          && isValidAutomationConfig(incoming(), userId, ruleId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(ruleId)
+          && isValidAutomationConfig(incoming(), userId, ruleId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'autoSendOnFinalize', 'enableScheduledReminders', 'remindOnDueDate',
+            'remind3DaysOverdue', 'remind7DaysOverdue', 'preferredEmailEngine',
+            'preferredWhatsAppEngine', 'autoIncludePdf', 'customFollowUpNote', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(ruleId);
+      }
+
+      // --- Immutable Automated Dispatch History ---
+      match /dispatches/{dispatchId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(dispatchId);
+        allow list: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(dispatchId)
+          && isValidDispatchLog(incoming(), userId, dispatchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(dispatchId);
       }
 
       // --- User Saved & Exported Invoices ---
@@ -249,8 +347,8 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(invoiceId)
           && isValidInvoice(incoming(), userId, invoiceId)
-          && isRecentServerTime(incoming().createdAt)
-          && isRecentServerTime(incoming().updatedAt);
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(invoiceId)
@@ -258,7 +356,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
-          && isRecentServerTime(incoming().updatedAt)
+          && incoming().updatedAt == request.time
           && existing().status != 'paid'
           && (
             // Action: Tag status (e.g. Mark Sent / Tag Paid)
@@ -291,8 +389,8 @@ service cloud.firestore {
             && isValidId(invoiceId)
             && isValidId(itemId)
             && isValidLineItem(incoming(), userId, invoiceId, itemId)
-            && isRecentServerTime(incoming().createdAt)
-            && isRecentServerTime(incoming().updatedAt)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
             && (parentInvoiceOwned(userId, invoiceId) || parentInvoiceOwnedAfter(userId, invoiceId));
           allow update: if isVerifiedOwner(userId)
             && isValidId(userId)
@@ -303,7 +401,7 @@ service cloud.firestore {
             && incoming().ownerId == existing().ownerId
             && incoming().invoiceId == existing().invoiceId
             && incoming().createdAt == existing().createdAt
-            && isRecentServerTime(incoming().updatedAt)
+            && incoming().updatedAt == request.time
             && parentInvoiceEditable(userId, invoiceId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'description', 'details', 'quantity', 'rate', 'updatedAt']);
           allow delete: if isVerifiedOwner(userId)

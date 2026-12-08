@@ -1,5 +1,13 @@
 import { EMPTY_BANK_DETAILS, EMPTY_SENDER_PROFILE } from '../data/presets';
-import type { BankDetails, InvoiceData, SenderProfile, ThemeMode } from '../types/invoice';
+import type {
+  AutomationConfig,
+  BankDetails,
+  DispatchLogEntry,
+  InvoiceData,
+  SenderProfile,
+  ThemeMode,
+} from '../types/invoice';
+import { DEFAULT_AUTOMATION_CONFIG } from './automation';
 import { hasAnyBankDetails } from './invoiceMath';
 
 export type StorageScope = { kind: 'guest' } | { kind: 'user'; uid: string };
@@ -20,6 +28,8 @@ const GUEST_KEYS = {
   savedInvoices: 'settled.guest.savedInvoices.v1',
   countryCode: 'settled.guest.countryCode.v1',
   theme: 'settled.guest.theme.v1',
+  automation: 'settled.guest.automation.v1',
+  dispatches: 'settled.guest.dispatches.v1',
 };
 
 function userDraftKey(uid: string): string {
@@ -533,4 +543,93 @@ export function parseInvoicesBackup(rawText: string): {
     sender: parsed.sender ? { ...EMPTY_SENDER_PROFILE, ...parsed.sender } : undefined,
   };
 }
+
+function userAutomationKey(uid: string): string {
+  return `settled.deviceSaved.${uid}.automation.v1`;
+}
+
+function userDispatchesKey(uid: string): string {
+  return `settled.deviceSaved.${uid}.dispatches.v1`;
+}
+
+export function normalizeAutomationConfig(
+  raw?: Partial<AutomationConfig> | null
+): AutomationConfig {
+  return {
+    autoSendOnFinalize: Boolean(raw?.autoSendOnFinalize),
+    enableScheduledReminders:
+      raw?.enableScheduledReminders !== undefined
+        ? Boolean(raw.enableScheduledReminders)
+        : DEFAULT_AUTOMATION_CONFIG.enableScheduledReminders,
+    remindOnDueDate:
+      raw?.remindOnDueDate !== undefined
+        ? Boolean(raw.remindOnDueDate)
+        : DEFAULT_AUTOMATION_CONFIG.remindOnDueDate,
+    remind3DaysOverdue:
+      raw?.remind3DaysOverdue !== undefined
+        ? Boolean(raw.remind3DaysOverdue)
+        : DEFAULT_AUTOMATION_CONFIG.remind3DaysOverdue,
+    remind7DaysOverdue:
+      raw?.remind7DaysOverdue !== undefined
+        ? Boolean(raw.remind7DaysOverdue)
+        : DEFAULT_AUTOMATION_CONFIG.remind7DaysOverdue,
+    preferredEmailEngine:
+      raw?.preferredEmailEngine === 'email-api' ? 'email-api' : 'gmail',
+    preferredWhatsAppEngine:
+      raw?.preferredWhatsAppEngine === 'manual' ? 'manual' : 'whatsapp-api',
+    autoIncludePdf:
+      raw?.autoIncludePdf !== undefined
+        ? Boolean(raw.autoIncludePdf)
+        : DEFAULT_AUTOMATION_CONFIG.autoIncludePdf,
+    customFollowUpNote:
+      typeof raw?.customFollowUpNote === 'string'
+        ? raw.customFollowUpNote.slice(0, 500)
+        : '',
+  };
+}
+
+export function loadScopedAutomationConfig(scope: StorageScope): AutomationConfig {
+  const key =
+    scope.kind === 'guest'
+      ? GUEST_KEYS.automation
+      : userAutomationKey(scope.uid);
+  const raw = safeReadJson<Partial<AutomationConfig> | null>(
+    getLocalStorage(),
+    key,
+    null
+  );
+  return normalizeAutomationConfig(raw);
+}
+
+export function saveScopedAutomationConfig(
+  scope: StorageScope,
+  config: AutomationConfig
+): void {
+  const key =
+    scope.kind === 'guest'
+      ? GUEST_KEYS.automation
+      : userAutomationKey(scope.uid);
+  safeWriteJson(getLocalStorage(), key, normalizeAutomationConfig(config));
+}
+
+export function loadScopedDispatchLogs(scope: StorageScope): DispatchLogEntry[] {
+  const key =
+    scope.kind === 'guest'
+      ? GUEST_KEYS.dispatches
+      : userDispatchesKey(scope.uid);
+  const list = safeReadJson<DispatchLogEntry[]>(getLocalStorage(), key, []);
+  return Array.isArray(list) ? list.slice(0, 200) : [];
+}
+
+export function saveScopedDispatchLogs(
+  scope: StorageScope,
+  logs: DispatchLogEntry[]
+): void {
+  const key =
+    scope.kind === 'guest'
+      ? GUEST_KEYS.dispatches
+      : userDispatchesKey(scope.uid);
+  safeWriteJson(getLocalStorage(), key, logs.slice(0, 200));
+}
+
 
