@@ -15,6 +15,64 @@ export const ACCENT_COLORS: Record<Exclude<AccentColorId, 'custom'>, PresetAccen
   amber: { label: 'Saffron Gold', primaryHex: '#D97706' },
 };
 
+export const CURATED_SWATCHES: Array<{
+  label: string;
+  accentId: AccentColorId;
+  hex: string;
+  group:
+    | 'Neon & Cyber'
+    | 'Pop & Bold'
+    | 'Neutrals'
+    | 'Greens & Teals'
+    | 'Blues & Indigos'
+    | 'Warm & Earth'
+    | 'Plums & Reds';
+}> = [
+  // Neon & Cyber
+  { label: 'Acid Neon', accentId: 'custom', hex: '#39FF14', group: 'Neon & Cyber' },
+  { label: 'Hyper Cyan', accentId: 'custom', hex: '#00E5FF', group: 'Neon & Cyber' },
+  { label: 'Hot Magenta', accentId: 'custom', hex: '#FF1E8A', group: 'Neon & Cyber' },
+  { label: 'Cyber Violet', accentId: 'custom', hex: '#8B5CF6', group: 'Neon & Cyber' },
+  { label: 'Volt Yellow', accentId: 'custom', hex: '#FACC15', group: 'Neon & Cyber' },
+  { label: 'Laser Orange', accentId: 'custom', hex: '#FF5500', group: 'Neon & Cyber' },
+  // Pop & Bold
+  { label: 'Electric Cobalt', accentId: 'custom', hex: '#2563EB', group: 'Pop & Bold' },
+  { label: 'Bubblegum Pink', accentId: 'custom', hex: '#F43F5E', group: 'Pop & Bold' },
+  { label: 'Tangerine Pop', accentId: 'custom', hex: '#F97316', group: 'Pop & Bold' },
+  { label: 'Arcade Purple', accentId: 'custom', hex: '#A855F7', group: 'Pop & Bold' },
+  { label: 'Poolside Aqua', accentId: 'custom', hex: '#06B6D4', group: 'Pop & Bold' },
+  { label: 'Crimson Punch', accentId: 'custom', hex: '#EF4444', group: 'Pop & Bold' },
+  // Neutrals & Inks
+  { label: 'Obsidian Ink', accentId: 'slate', hex: '#0F172A', group: 'Neutrals' },
+  { label: 'Warm Charcoal', accentId: 'custom', hex: '#27272A', group: 'Neutrals' },
+  { label: 'Pewter Slate', accentId: 'custom', hex: '#475569', group: 'Neutrals' },
+  { label: 'Warm Stone', accentId: 'custom', hex: '#57534E', group: 'Neutrals' },
+  // Greens & Teals
+  { label: 'Forest Spruce', accentId: 'custom', hex: '#0F3D34', group: 'Greens & Teals' },
+  { label: 'Pine Forest', accentId: 'emerald', hex: '#0F766E', group: 'Greens & Teals' },
+  { label: 'Deep Emerald', accentId: 'custom', hex: '#047857', group: 'Greens & Teals' },
+  { label: 'Moss Olive', accentId: 'custom', hex: '#3F6212', group: 'Greens & Teals' },
+  { label: 'Sage Eucalyptus', accentId: 'custom', hex: '#3D6B59', group: 'Greens & Teals' },
+  { label: 'Ocean Teal', accentId: 'custom', hex: '#0E7490', group: 'Greens & Teals' },
+  // Blues & Indigos
+  { label: 'Midnight Navy', accentId: 'custom', hex: '#1E3A5F', group: 'Blues & Indigos' },
+  { label: 'Studio Cobalt', accentId: 'cobalt', hex: '#1D4ED8', group: 'Blues & Indigos' },
+  { label: 'Royal Indigo', accentId: 'custom', hex: '#3730A3', group: 'Blues & Indigos' },
+  { label: 'Steel Blue', accentId: 'custom', hex: '#2563A8', group: 'Blues & Indigos' },
+  { label: 'Nordic Slate', accentId: 'custom', hex: '#334E68', group: 'Blues & Indigos' },
+  // Warm Earth & Brass
+  { label: 'Burnished Brass', accentId: 'custom', hex: '#B48232', group: 'Warm & Earth' },
+  { label: 'Saffron Gold', accentId: 'amber', hex: '#D97706', group: 'Warm & Earth' },
+  { label: 'Warm Terracotta', accentId: 'clay', hex: '#B45309', group: 'Warm & Earth' },
+  { label: 'Burnt Sienna', accentId: 'custom', hex: '#9A3412', group: 'Warm & Earth' },
+  { label: 'Espresso Bronze', accentId: 'custom', hex: '#7C4F2B', group: 'Warm & Earth' },
+  // Plums, Roses & Reds
+  { label: 'Deep Mulberry', accentId: 'plum', hex: '#6D28D9', group: 'Plums & Reds' },
+  { label: 'Imperial Plum', accentId: 'custom', hex: '#581C87', group: 'Plums & Reds' },
+  { label: 'Editorial Rose', accentId: 'rose', hex: '#BE123C', group: 'Plums & Reds' },
+  { label: 'Burgundy Wine', accentId: 'custom', hex: '#881337', group: 'Plums & Reds' },
+];
+
 export interface ResolvedInvoicePalette {
   primaryHex: string;
   primaryDarkHex: string;
@@ -92,7 +150,11 @@ export function resolveInvoicePalette(
   surfaceTone: SurfaceTone,
   templateId: string
 ): ResolvedInvoicePalette {
-  const isDarkSheet = surfaceTone === 'dark' || templateId === 'nocturne';
+  const isDarkSheet =
+    surfaceTone === 'dark' ||
+    templateId === 'nocturne' ||
+    templateId === 'cyber-neon' ||
+    templateId === 'retro-arcade';
   const basePrimary =
     accentColor === 'custom'
       ? normalizeHexColor(customAccentHex, '#1D4ED8')

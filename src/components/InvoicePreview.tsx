@@ -12,6 +12,11 @@ import {
   getCachedQrDataUrl,
   resolveAutoUpiUri,
 } from '../utils/upiQr';
+import {
+  getInvoicePaymentSummary,
+  getPaymentLinkHostLabel,
+  sanitizePaymentLinkUrl,
+} from '../utils/payments';
 
 interface InvoicePreviewProps {
   invoice: InvoiceData;
@@ -32,27 +37,35 @@ export function InvoicePreview({
   );
 
   const totals = calculateInvoiceTotalsFor(invoice);
+  const paymentSummary = getInvoicePaymentSummary(invoice);
+  const safePaymentLink = sanitizePaymentLinkUrl(invoice.paymentLink);
+  const paymentLinkHost = getPaymentLinkHostLabel(safePaymentLink);
   const autoUpi = resolveAutoUpiUri(invoice, totals.netPayable);
-  const autoUpiUri = autoUpi?.uri || '';
+  const qrSourceUri =
+    invoice.bank.qrMode === 'payment-link'
+      ? safePaymentLink
+      : invoice.bank.qrMode === 'auto'
+      ? autoUpi?.uri || ''
+      : '';
 
   const [qrState, setQrState] = useState<{ uri: string; dataUrl: string } | null>(() => {
-    if (!autoUpiUri) return null;
-    const cached = getCachedQrDataUrl(autoUpiUri);
-    return cached ? { uri: autoUpiUri, dataUrl: cached } : null;
+    if (!qrSourceUri) return null;
+    const cached = getCachedQrDataUrl(qrSourceUri);
+    return cached ? { uri: qrSourceUri, dataUrl: cached } : null;
   });
 
   useEffect(() => {
-    if (!autoUpiUri) return;
-    const cached = getCachedQrDataUrl(autoUpiUri);
+    if (!qrSourceUri) return;
+    const cached = getCachedQrDataUrl(qrSourceUri);
     if (cached) {
-      setQrState({ uri: autoUpiUri, dataUrl: cached });
+      setQrState({ uri: qrSourceUri, dataUrl: cached });
       return;
     }
     let cancelled = false;
-    void generateUpiQrDataUrl(autoUpiUri)
+    void generateUpiQrDataUrl(qrSourceUri)
       .then((dataUrl) => {
         if (!cancelled) {
-          setQrState({ uri: autoUpiUri, dataUrl });
+          setQrState({ uri: qrSourceUri, dataUrl });
         }
       })
       .catch(() => {
@@ -61,22 +74,23 @@ export function InvoicePreview({
     return () => {
       cancelled = true;
     };
-  }, [autoUpiUri]);
+  }, [qrSourceUri]);
 
-  const activeAutoQr = autoUpiUri
-    ? qrState?.uri === autoUpiUri
+  const activeAutoQr = qrSourceUri
+    ? qrState?.uri === qrSourceUri
       ? qrState.dataUrl
-      : getCachedQrDataUrl(autoUpiUri)
+      : getCachedQrDataUrl(qrSourceUri)
     : null;
 
   const activeQrSrc =
     invoice.bank.qrMode === 'upload'
       ? invoice.bank.qrCodeDataUrl || null
-      : invoice.bank.qrMode === 'auto'
+      : invoice.bank.qrMode === 'auto' || invoice.bank.qrMode === 'payment-link'
       ? activeAutoQr
       : null;
 
-  const hasBank = hasAnyBankDetails(invoice.bank) || Boolean(activeQrSrc);
+  const hasBank =
+    hasAnyBankDetails(invoice.bank) || Boolean(activeQrSrc) || Boolean(safePaymentLink);
   const isDark = palette.isDarkSheet;
 
   const senderTitle =
@@ -106,24 +120,89 @@ export function InvoicePreview({
   const isPastel = tpl === 'pastel';
   const isClassic = tpl === 'classic';
   const isEditorial = tpl === 'editorial';
+  const isExecutive = tpl === 'executive';
+  const isSplitHeader = tpl === 'split-header';
+  const isLedgerPro = tpl === 'ledger-pro';
+  const isAtelier = tpl === 'atelier';
+  const isArchitect = tpl === 'architect';
+  const isBoldPoster = tpl === 'bold-poster';
+  const isReceipt = tpl === 'receipt';
+  const isHeritage = tpl === 'heritage';
+  const isCyberNeon = tpl === 'cyber-neon';
+  const isBrutalist = tpl === 'brutalist';
+  const isY2kChrome = tpl === 'y2k-chrome';
+  const isAcidZine = tpl === 'acid-zine';
+  const isCandyGradient = tpl === 'candy-gradient';
+  const isRetroArcade = tpl === 'retro-arcade';
+  const isHypeDrop = tpl === 'hype-drop';
+  const isBubbleStudio = tpl === 'bubble-studio';
 
-  const sheetBg = isDark ? '#0B1120' : '#FFFFFF';
+  const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
+  const payableAmount = hasTds ? totals.netPayable : totals.total;
+  const formattedPayable = formatCurrency(payableAmount, invoice.currency);
+
+  const sheetBg = isCyberNeon
+    ? '#05070E'
+    : isRetroArcade
+    ? '#090514'
+    : isDark
+    ? '#0B1120'
+    : isBrutalist
+    ? '#FFFEF7'
+    : '#FFFFFF';
   const cardBg = isDark ? '#111827' : '#F8FAFC';
   const borderCol = isDark ? '#1E293B' : '#E2E8F0';
   const titleInk = isDark ? '#F8FAFC' : '#0F172A';
   const bodyInk = isDark ? '#CBD5E1' : '#334155';
   const mutedInk = isDark ? '#94A3B8' : '#64748B';
 
+  const effectiveCorners = invoice.cornerStyle
+    ? invoice.cornerStyle === 'sharp'
+    : isArchitect || isLedgerPro || isExecutive || isSwiss;
+  const sharpCorners = effectiveCorners;
+
+  const fontStyleClass =
+    invoice.fontStyle === 'serif'
+      ? 'font-serif'
+      : invoice.fontStyle === 'mono'
+      ? 'font-mono'
+      : 'font-sans';
+
+  const densityClass =
+    invoice.sheetDensity === 'airy'
+      ? 'text-[103%] leading-relaxed'
+      : invoice.sheetDensity === 'compact'
+      ? 'text-[94%] leading-snug'
+      : '';
+
+  const showTopBar = invoice.showAccentBar !== false;
+  const accentTopStyle = showTopBar
+    ? { borderTopWidth: '5px', borderTopColor: palette.primaryHex }
+    : {};
+
+  const sheetStyle = {
+    backgroundColor: sheetBg,
+    color: titleInk,
+    borderColor: borderCol,
+    ...accentTopStyle,
+  };
+
   const interactiveBoxClass =
     !forExport && onJumpToStep
-      ? 'cursor-pointer rounded-lg transition-shadow hover:ring-1 hover:ring-blue-400/70'
+      ? 'cursor-pointer rounded-md transition-shadow hover:ring-1 hover:ring-blue-400/70'
       : '';
+
+  const sheetFrameClass = forExport
+    ? `w-[794px] min-h-[1123px] ${fontStyleClass} ${densityClass}`
+    : `invoice-paper border overflow-hidden ${sharpCorners ? 'rounded-sm' : 'rounded-xl'} ${fontStyleClass} ${densityClass}`;
 
   const renderLogo = (sizeClass = 'w-14 h-14', onColoredBg = false) => {
     if (invoice.sender.logoDataUrl) {
       return (
         <div
-          className={`${sizeClass} rounded-xl overflow-hidden flex items-center justify-center shrink-0 p-1.5 border`}
+          className={`${sizeClass} ${
+            sharpCorners ? 'rounded-sm' : 'rounded-lg'
+          } overflow-hidden flex items-center justify-center shrink-0 p-1.5 border`}
           style={{
             backgroundColor: '#FFFFFF',
             borderColor: onColoredBg ? 'rgba(255,255,255,0.35)' : borderCol,
@@ -138,13 +217,15 @@ export function InvoicePreview({
       );
     }
 
-    if (tpl === 'minimal' && !onColoredBg) {
+    if ((tpl === 'minimal' || isAtelier || isBoldPoster || isReceipt) && !onColoredBg) {
       return null;
     }
 
     return (
       <div
-        className={`${sizeClass} rounded-xl flex items-center justify-center text-sm font-bold tracking-wide shrink-0 border`}
+        className={`${sizeClass} ${
+          sharpCorners ? 'rounded-sm' : isHeritage ? 'rounded-full' : 'rounded-lg'
+        } flex items-center justify-center text-sm font-bold tracking-wide shrink-0 border`}
         style={
           onColoredBg
             ? {
@@ -159,25 +240,40 @@ export function InvoicePreview({
               }
         }
       >
-        {monogram || 'FB'}
+        {monogram || 'S'}
       </div>
     );
   };
 
-  const renderDeliverablesTable = () => {
-    const useColoredHeader = isCreator || isSwiss || isPastel || isSidebar || isDark;
+  const renderDeliverablesTable = (opts?: { showIndex?: boolean; fullBorders?: boolean }) => {
+    const showIndex = Boolean(opts?.showIndex || isLedgerPro);
+    const fullBorders = Boolean(opts?.fullBorders || isLedgerPro);
+    const useColoredHeader =
+      isCreator ||
+      isSwiss ||
+      isPastel ||
+      isSidebar ||
+      isDark ||
+      isExecutive ||
+      isSplitHeader ||
+      isBoldPoster ||
+      isLedgerPro;
     const headerBg = isPastel
       ? palette.highlightBgHex
+      : isArchitect
+      ? palette.softBgHex
       : useColoredHeader
       ? palette.tableHeaderBgHex
-      : isClassic
+      : isClassic || isHeritage
       ? palette.softBgHex
       : 'transparent';
-    const headerText = isPastel
+    const headerText = isPastel || isArchitect || isClassic || isHeritage
       ? palette.primaryHex
       : useColoredHeader
       ? palette.tableHeaderTextHex
       : mutedInk;
+
+    const borderCellStyle = fullBorders ? { border: `1px solid ${borderCol}` } : undefined;
 
     return (
       <div
@@ -187,9 +283,9 @@ export function InvoicePreview({
       >
         <table
           className={`w-full border-collapse text-left ${
-            isClassic ? 'border' : ''
+            isClassic || fullBorders ? 'border' : ''
           }`}
-          style={isClassic ? { borderColor: palette.borderHex } : undefined}
+          style={isClassic || fullBorders ? { borderColor: fullBorders ? palette.borderHex : palette.borderHex } : undefined}
         >
           <thead>
             <tr
@@ -197,31 +293,49 @@ export function InvoicePreview({
                 backgroundColor: headerBg,
                 color: headerText,
                 borderBottom: `2px solid ${
-                  isSwiss || isClassic ? palette.primaryHex : palette.borderHex
+                  isSwiss || isClassic || isExecutive || isLedgerPro || isArchitect
+                    ? palette.primaryHex
+                    : palette.borderHex
                 }`,
               }}
             >
+              {showIndex && (
+                <th
+                  className="py-2.5 px-2.5 text-center text-[10px] font-semibold uppercase tracking-wider w-10"
+                  style={borderCellStyle}
+                >
+                  #
+                </th>
+              )}
               <th
                 className={`py-2.5 ${
-                  useColoredHeader || isClassic ? 'px-3.5' : 'pr-4'
-                } text-[11px] font-semibold uppercase tracking-wider ${
-                  isPastel ? 'rounded-l-lg' : ''
+                  useColoredHeader || isClassic || isArchitect || isHeritage ? 'px-3.5' : 'pr-4'
+                } text-[10px] font-semibold uppercase tracking-wider ${
+                  isPastel ? 'rounded-l-md' : ''
                 }`}
+                style={borderCellStyle}
               >
                 Description
               </th>
-              <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap">
+              <th
+                className="py-2.5 px-3 text-right text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap"
+                style={borderCellStyle}
+              >
                 Qty
               </th>
-              <th className="py-2.5 px-3 text-right text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap">
+              <th
+                className="py-2.5 px-3 text-right text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap"
+                style={borderCellStyle}
+              >
                 Rate
               </th>
               <th
                 className={`py-2.5 ${
-                  useColoredHeader || isClassic ? 'px-3.5' : 'pl-3'
-                } text-right text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap ${
-                  isPastel ? 'rounded-r-lg' : ''
+                  useColoredHeader || isClassic || isArchitect || isHeritage ? 'px-3.5' : 'pl-3'
+                } text-right text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap ${
+                  isPastel ? 'rounded-r-md' : ''
                 }`}
+                style={borderCellStyle}
               >
                 Amount
               </th>
@@ -232,7 +346,7 @@ export function InvoicePreview({
               const lineAmount = calculateLineAmount(item);
               const isBlankRow = !item.description.trim() && lineAmount === 0;
               const zebraBg =
-                isSwiss && idx % 2 === 1
+                (isSwiss || isLedgerPro || isExecutive) && idx % 2 === 1
                   ? palette.softBgHex
                   : 'transparent';
 
@@ -242,16 +356,25 @@ export function InvoicePreview({
                   className="invoice-no-break"
                   style={{
                     backgroundColor: zebraBg,
-                    borderBottom: `1px solid ${borderCol}`,
+                    borderBottom: isReceipt ? `1px dashed ${borderCol}` : `1px solid ${borderCol}`,
                   }}
                 >
+                  {showIndex && (
+                    <td
+                      className="py-3 px-2.5 text-center text-xs font-mono tabular-nums align-top"
+                      style={{ color: mutedInk, ...borderCellStyle }}
+                    >
+                      {String(idx + 1).padStart(2, '0')}
+                    </td>
+                  )}
                   <td
-                    className={`py-3.5 ${
-                      useColoredHeader || isClassic ? 'px-3.5' : 'pr-4'
+                    className={`py-3 ${
+                      useColoredHeader || isClassic || isArchitect || isHeritage ? 'px-3.5' : 'pr-4'
                     } align-top`}
+                    style={borderCellStyle}
                   >
                     <p
-                      className="text-sm font-medium"
+                      className={`text-sm font-medium ${isArchitect ? 'font-mono text-[13px]' : ''}`}
                       style={{
                         color: isBlankRow ? mutedInk : titleInk,
                       }}
@@ -269,22 +392,22 @@ export function InvoicePreview({
                     )}
                   </td>
                   <td
-                    className="py-3.5 px-3 text-right text-sm font-mono tabular-nums align-top whitespace-nowrap"
-                    style={{ color: bodyInk }}
+                    className="py-3 px-3 text-right text-sm font-mono tabular-nums align-top whitespace-nowrap"
+                    style={{ color: bodyInk, ...borderCellStyle }}
                   >
                     {item.quantity}
                   </td>
                   <td
-                    className="py-3.5 px-3 text-right text-sm font-mono tabular-nums align-top whitespace-nowrap"
-                    style={{ color: bodyInk }}
+                    className="py-3 px-3 text-right text-sm font-mono tabular-nums align-top whitespace-nowrap"
+                    style={{ color: bodyInk, ...borderCellStyle }}
                   >
                     {formatCurrency(item.rate, invoice.currency)}
                   </td>
                   <td
-                    className={`py-3.5 ${
-                      useColoredHeader || isClassic ? 'px-3.5' : 'pl-3'
+                    className={`py-3 ${
+                      useColoredHeader || isClassic || isArchitect || isHeritage ? 'px-3.5' : 'pl-3'
                     } text-right text-sm font-mono tabular-nums font-semibold align-top whitespace-nowrap`}
-                    style={{ color: titleInk }}
+                    style={{ color: titleInk, ...borderCellStyle }}
                   >
                     {formatCurrency(lineAmount, invoice.currency)}
                   </td>
@@ -304,9 +427,9 @@ export function InvoicePreview({
       className={interactiveBoxClass}
     >
       <div
-        className={`p-4 rounded-xl border ${compact ? '' : ''}`}
+        className={`p-4 border ${sharpCorners ? 'rounded-sm' : 'rounded-lg'}`}
         style={{
-          backgroundColor: isClassic
+          backgroundColor: isClassic || isAtelier
             ? sheetBg
             : isSidebar
             ? 'rgba(255,255,255,0.12)'
@@ -317,7 +440,7 @@ export function InvoicePreview({
         }}
       >
         <p
-          className="text-[11px] font-semibold uppercase tracking-wider mb-2.5"
+          className="text-[10px] font-semibold uppercase tracking-wider mb-2.5"
           style={{
             color: isSidebar ? palette.textOnPrimary : palette.primaryHex,
           }}
@@ -351,11 +474,7 @@ export function InvoicePreview({
             >
               {invoice.bank.accountHolder && (
                 <div>
-                  <dt
-                    style={{
-                      color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk,
-                    }}
-                  >
+                  <dt style={{ color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk }}>
                     Account Holder
                   </dt>
                   <dd
@@ -368,11 +487,7 @@ export function InvoicePreview({
               )}
               {invoice.bank.bankName && (
                 <div>
-                  <dt
-                    style={{
-                      color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk,
-                    }}
-                  >
+                  <dt style={{ color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk }}>
                     Bank Name
                   </dt>
                   <dd
@@ -385,11 +500,7 @@ export function InvoicePreview({
               )}
               {invoice.bank.accountNumber && (
                 <div>
-                  <dt
-                    style={{
-                      color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk,
-                    }}
-                  >
+                  <dt style={{ color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk }}>
                     Account / IBAN
                   </dt>
                   <dd
@@ -402,11 +513,7 @@ export function InvoicePreview({
               )}
               {invoice.bank.routingCode && (
                 <div>
-                  <dt
-                    style={{
-                      color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk,
-                    }}
-                  >
+                  <dt style={{ color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk }}>
                     Routing / IFSC / SWIFT
                   </dt>
                   <dd
@@ -419,11 +526,7 @@ export function InvoicePreview({
               )}
               {invoice.bank.upiOrHandle && (
                 <div className={compact ? '' : 'col-span-2'}>
-                  <dt
-                    style={{
-                      color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk,
-                    }}
-                  >
+                  <dt style={{ color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk }}>
                     UPI / Payment Handle
                   </dt>
                   <dd
@@ -431,6 +534,35 @@ export function InvoicePreview({
                     style={{ color: isSidebar ? palette.textOnPrimary : titleInk }}
                   >
                     {invoice.bank.upiOrHandle}
+                  </dd>
+                </div>
+              )}
+              {safePaymentLink && (
+                <div className={compact ? 'pt-1' : 'col-span-2 pt-1'}>
+                  <dt style={{ color: isSidebar ? 'rgba(255,255,255,0.72)' : mutedInk }}>
+                    Pay Online
+                  </dt>
+                  <dd className="mt-1 space-y-1">
+                    <a
+                      href={safePaymentLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor: isSidebar ? '#FFFFFF' : palette.primaryHex,
+                        color: isSidebar ? palette.primaryHex : palette.textOnPrimary,
+                      }}
+                    >
+                      Pay Now{paymentLinkHost ? ` · ${paymentLinkHost}` : ''}
+                    </a>
+                    {forExport && (
+                      <span
+                        className="block text-[10px] font-mono break-all"
+                        style={{ color: isSidebar ? 'rgba(255,255,255,0.82)' : mutedInk }}
+                      >
+                        {safePaymentLink}
+                      </span>
+                    )}
                   </dd>
                 </div>
               )}
@@ -445,7 +577,7 @@ export function InvoicePreview({
                 <div
                   className={`${
                     compact ? 'w-20 h-20' : 'w-24 h-24'
-                  } rounded-lg bg-white p-1.5 border flex items-center justify-center`}
+                  } rounded-md bg-white p-1.5 border flex items-center justify-center`}
                   style={{
                     borderColor: isSidebar ? 'rgba(255,255,255,0.35)' : borderCol,
                   }}
@@ -466,7 +598,11 @@ export function InvoicePreview({
                     color: isSidebar ? 'rgba(255,255,255,0.85)' : mutedInk,
                   }}
                 >
-                  {autoUpi ? 'Scan to Pay via UPI' : 'Scan to Pay'}
+                  {invoice.bank.qrMode === 'payment-link' && safePaymentLink
+                    ? 'Scan to Pay Online'
+                    : autoUpi
+                    ? 'Scan to Pay via UPI'
+                    : 'Scan to Pay'}
                 </span>
               </div>
             )}
@@ -478,16 +614,14 @@ export function InvoicePreview({
 
   const renderTotalsBlock = () => {
     const halfGstRate = Math.round((invoice.taxRate / 2) * 100) / 100;
-    const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
     const showTaxableLine =
       totals.discountAmount > 0 && (invoice.taxRate > 0 || hasTds);
+    const solidTotalBg =
+      isSwiss || isCreator || isExecutive || isBoldPoster || isSplitHeader || isLedgerPro;
 
     return (
       <div className="space-y-2.5">
-        <div
-          className="flex items-center justify-between text-sm"
-          style={{ color: bodyInk }}
-        >
+        <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
           <span>Subtotal</span>
           <span className="font-mono tabular-nums">
             {formatCurrency(totals.subtotal, invoice.currency)}
@@ -495,15 +629,9 @@ export function InvoicePreview({
         </div>
 
         {totals.discountAmount > 0 && (
-          <div
-            className="flex items-center justify-between text-sm"
-            style={{ color: bodyInk }}
-          >
+          <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
             <span>
-              Discount
-              {invoice.discountType === 'percent'
-                ? ` (${invoice.discountValue}%)`
-                : ''}
+              Discount{invoice.discountType === 'percent' ? ` (${invoice.discountValue}%)` : ''}
             </span>
             <span className="font-mono tabular-nums">
               -{formatCurrency(totals.discountAmount, invoice.currency)}
@@ -526,19 +654,13 @@ export function InvoicePreview({
         {invoice.taxMode === 'gst' && invoice.taxRate > 0 ? (
           invoice.gstRegime === 'cgst_sgst' ? (
             <>
-              <div
-                className="flex items-center justify-between text-sm"
-                style={{ color: bodyInk }}
-              >
+              <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
                 <span>CGST ({halfGstRate}%)</span>
                 <span className="font-mono tabular-nums">
                   {formatCurrency(totals.cgstAmount, invoice.currency)}
                 </span>
               </div>
-              <div
-                className="flex items-center justify-between text-sm"
-                style={{ color: bodyInk }}
-              >
+              <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
                 <span>SGST ({halfGstRate}%)</span>
                 <span className="font-mono tabular-nums">
                   {formatCurrency(totals.sgstAmount, invoice.currency)}
@@ -546,10 +668,7 @@ export function InvoicePreview({
               </div>
             </>
           ) : (
-            <div
-              className="flex items-center justify-between text-sm"
-              style={{ color: bodyInk }}
-            >
+            <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
               <span>IGST ({invoice.taxRate}%)</span>
               <span className="font-mono tabular-nums">
                 {formatCurrency(totals.igstAmount, invoice.currency)}
@@ -558,10 +677,7 @@ export function InvoicePreview({
           )
         ) : (
           invoice.taxRate > 0 && (
-            <div
-              className="flex items-center justify-between text-sm"
-              style={{ color: bodyInk }}
-            >
+            <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
               <span>Tax ({invoice.taxRate}%)</span>
               <span className="font-mono tabular-nums">
                 {formatCurrency(totals.taxAmount, invoice.currency)}
@@ -581,10 +697,7 @@ export function InvoicePreview({
                 {formatCurrency(totals.total, invoice.currency)}
               </span>
             </div>
-            <div
-              className="flex items-center justify-between text-sm"
-              style={{ color: bodyInk }}
-            >
+            <div className="flex items-center justify-between text-sm" style={{ color: bodyInk }}>
               <span>Less: TDS ({invoice.tdsRate}% on base)</span>
               <span className="font-mono tabular-nums">
                 -{formatCurrency(totals.tdsAmount, invoice.currency)}
@@ -594,82 +707,808 @@ export function InvoicePreview({
         )}
 
         <div
-          className="mt-3 p-3.5 rounded-xl flex items-baseline justify-between border"
+          className={`mt-3 p-3.5 ${sharpCorners ? 'rounded-sm' : 'rounded-lg'} flex items-baseline justify-between border`}
           style={{
-            backgroundColor:
-              isSwiss || isCreator ? palette.primaryHex : palette.highlightBgHex,
+            backgroundColor: solidTotalBg ? palette.primaryHex : palette.highlightBgHex,
             borderColor: palette.primaryHex,
-            color: isSwiss || isCreator ? palette.textOnPrimary : titleInk,
+            color: solidTotalBg ? palette.textOnPrimary : titleInk,
           }}
         >
-          <span className="text-xs font-semibold uppercase tracking-wider">
-            {hasTds ? 'Net Payable' : 'Total Due'}
+          <span className="text-[11px] font-semibold uppercase tracking-wider">
+            {paymentSummary.isPartiallyPaid
+              ? 'Balance Due'
+              : hasTds
+              ? 'Net Payable'
+              : 'Total Due'}
           </span>
           <span
-            className="text-2xl font-bold font-mono tabular-nums"
+            className={`text-2xl font-bold tabular-nums ${
+              isAtelier || isHeritage ? 'font-serif' : 'font-mono'
+            }`}
             style={{
-              color:
-                isSwiss || isCreator
-                  ? palette.textOnPrimary
-                  : isDark
-                  ? titleInk
-                  : palette.primaryHex,
+              color: solidTotalBg
+                ? palette.textOnPrimary
+                : isDark
+                ? titleInk
+                : palette.primaryHex,
             }}
           >
-            {formatCurrency(hasTds ? totals.netPayable : totals.total, invoice.currency)}
+            {paymentSummary.isPartiallyPaid
+              ? formatCurrency(paymentSummary.balanceDue, invoice.currency)
+              : formattedPayable}
           </span>
         </div>
+
+        {(paymentSummary.amountPaid > 0 || invoice.status === 'paid') && (
+          <div className="pt-1.5 space-y-1 text-xs">
+            <div className="flex items-center justify-between" style={{ color: '#0F766E' }}>
+              <span className="font-medium">
+                {invoice.status === 'paid' ? 'Paid in Full' : 'Amount Paid'}
+              </span>
+              <span className="font-mono tabular-nums font-semibold">
+                {formatCurrency(paymentSummary.amountPaid, invoice.currency)}
+              </span>
+            </div>
+            {paymentSummary.isPartiallyPaid && (
+              <div className="flex items-center justify-between" style={{ color: mutedInk }}>
+                <span>Invoice Total</span>
+                <span className="font-mono tabular-nums">{formattedPayable}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   };
 
-  const renderFooterNotes = () => {
-    if (!invoice.paymentTerms.trim() && !invoice.notes.trim()) return null;
+  const renderFooterNotes = (showSignature = false) => {
+    if (!invoice.paymentTerms.trim() && !invoice.notes.trim() && !showSignature) return null;
     return (
       <div
-        className={`${
-          forExport ? 'px-10 pb-9' : 'px-7 sm:px-10 pb-8'
-        } pt-4 border-t space-y-1.5 text-xs`}
+        className={`${forExport ? 'px-10 pb-9' : 'px-7 sm:px-10 pb-8'} pt-4 border-t space-y-4 text-xs`}
         style={{ borderColor: borderCol, color: mutedInk }}
       >
-        {invoice.paymentTerms.trim() && (
-          <p>
-            <span className="font-semibold" style={{ color: titleInk }}>
-              Terms:{' '}
-            </span>
-            {invoice.paymentTerms}
-          </p>
+        {(invoice.paymentTerms.trim() || invoice.notes.trim()) && (
+          <div className="space-y-1.5">
+            {invoice.paymentTerms.trim() && (
+              <p>
+                <span className="font-semibold" style={{ color: titleInk }}>
+                  Terms:{' '}
+                </span>
+                {invoice.paymentTerms}
+              </p>
+            )}
+            {invoice.notes.trim() && <p className="leading-relaxed">{invoice.notes}</p>}
+          </div>
         )}
-        {invoice.notes.trim() && (
-          <p className="leading-relaxed">{invoice.notes}</p>
+        {showSignature && (
+          <div className="flex items-end justify-between gap-6 pt-4">
+            <div className="text-[11px]" style={{ color: mutedInk }}>
+              <p className="font-semibold" style={{ color: titleInk }}>
+                {senderTitle}
+              </p>
+              <p>Authorized Billing Department</p>
+            </div>
+            <div className="w-44 text-center">
+              <div className="h-8 border-b" style={{ borderColor: borderCol }} />
+              <p className="mt-1 text-[10px] uppercase tracking-wider" style={{ color: mutedInk }}>
+                Authorized Signatory
+              </p>
+            </div>
+          </div>
         )}
       </div>
     );
   };
 
-  // --- TEMPLATE 3: SPLIT SIDEBAR ARCHITECTURE ---
+  const renderBillToBlock = () => (
+    <div
+      onClick={() => !forExport && onJumpToStep?.(2)}
+      title={!forExport && onJumpToStep ? 'Click to edit client details' : undefined}
+      className={`space-y-1 ${interactiveBoxClass}`}
+    >
+      <p
+        className="text-[10px] font-semibold uppercase tracking-wider"
+        style={{ color: palette.primaryHex }}
+      >
+        Bill To
+      </p>
+      <p
+        className={`text-base font-semibold ${isAtelier || isHeritage ? 'font-serif text-lg' : ''}`}
+        style={{ color: isClientPlaceholder ? mutedInk : titleInk }}
+      >
+        {clientPrimary}
+      </p>
+      {invoice.client.company && invoice.client.name && (
+        <p className="text-sm" style={{ color: bodyInk }}>
+          Attn: {invoice.client.name}
+        </p>
+      )}
+      {invoice.client.address && (
+        <p className="text-xs leading-relaxed" style={{ color: mutedInk }}>
+          {invoice.client.address}
+        </p>
+      )}
+      {(invoice.client.email || invoice.client.phone) && (
+        <div className="pt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs" style={{ color: bodyInk }}>
+          {invoice.client.email && <span>{invoice.client.email}</span>}
+          {invoice.client.phone && <span>{invoice.client.phone}</span>}
+        </div>
+      )}
+    </div>
+  );
+
+  // --- TEMPLATE: CYBER NEON ---
+  if (isCyberNeon) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={{
+          ...sheetStyle,
+          backgroundColor: '#05070E',
+          borderColor: palette.primaryHex,
+          borderWidth: '2px',
+          boxShadow: `0 0 28px ${palette.primaryHex}33`,
+        }}
+        className={`${sheetFrameClass} flex flex-col justify-between font-mono`}
+      >
+        <div>
+          <div
+            className="px-7 sm:px-9 py-2.5 flex items-center justify-between text-[10px] uppercase tracking-[0.26em] border-b"
+            style={{
+              backgroundColor: `${palette.primaryHex}1A`,
+              borderColor: `${palette.primaryHex}55`,
+              color: palette.primaryHex,
+            }}
+          >
+            <span>// SYS.INVOICE :: {invoice.invoiceNumber || 'INV-001'}</span>
+            <span>STATUS: {(invoice.status || 'draft').toUpperCase()}</span>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-7' : 'p-7 sm:p-9 space-y-7'}>
+            <div className="flex flex-wrap items-start justify-between gap-6">
+              <div
+                onClick={() => !forExport && onJumpToStep?.(1)}
+                className={`flex items-start gap-4 ${interactiveBoxClass}`}
+              >
+                {renderLogo('w-14 h-14', true)}
+                <div>
+                  <h2
+                    className="text-2xl sm:text-3xl font-extrabold tracking-tight"
+                    style={{ color: '#FFFFFF' }}
+                  >
+                    {senderTitle}
+                  </h2>
+                  {invoice.sender.tagline && (
+                    <p className="text-xs font-semibold mt-0.5" style={{ color: palette.primaryHex }}>
+                      {invoice.sender.tagline}
+                    </p>
+                  )}
+                  <p className="text-[11px] mt-1.5" style={{ color: '#94A3B8' }}>
+                    {[invoice.sender.email, invoice.sender.phone, invoice.sender.websiteOrSocial]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                onClick={() => !forExport && onJumpToStep?.(3)}
+                className={`px-5 py-3.5 rounded-lg border text-right ${interactiveBoxClass}`}
+                style={{
+                  backgroundColor: `${palette.primaryHex}16`,
+                  borderColor: palette.primaryHex,
+                  boxShadow: `0 0 18px ${palette.primaryHex}28`,
+                }}
+              >
+                <span className="block text-[10px] uppercase tracking-[0.22em]" style={{ color: palette.primaryHex }}>
+                  {hasTds ? 'NET PAYABLE' : 'TOTAL DUE'}
+                </span>
+                <p className="text-2xl sm:text-3xl font-black tabular-nums mt-0.5" style={{ color: '#FFFFFF' }}>
+                  {formattedPayable}
+                </p>
+                <p className="text-[10px] mt-1" style={{ color: '#94A3B8' }}>
+                  DUE {invoice.dueDate || '—'}
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="grid grid-cols-1 sm:grid-cols-12 gap-4 p-4 rounded-lg border"
+              style={{ backgroundColor: '#0B1020', borderColor: `${palette.primaryHex}44` }}
+            >
+              <div className="sm:col-span-7">{renderBillToBlock()}</div>
+              <div className="sm:col-span-5 sm:text-right space-y-1.5 text-xs">
+                <p style={{ color: '#94A3B8' }}>
+                  ISSUED: <span className="font-bold text-white">{invoice.issueDate || '—'}</span>
+                </p>
+                {invoice.projectTitle.trim() && (
+                  <p style={{ color: palette.primaryHex }} className="font-semibold">
+                    {invoice.projectTitle}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {renderDeliverablesTable({ showIndex: true })}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: NEO-BRUTALIST ---
+  if (isBrutalist) {
+    const brutalInk = isDark ? '#FFFFFF' : '#000000';
+    const brutalBorder = isDark ? '#FFFFFF' : '#000000';
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={{
+          ...sheetStyle,
+          borderColor: brutalBorder,
+          borderWidth: '3px',
+          boxShadow: forExport ? undefined : `6px 6px 0px ${brutalBorder}`,
+        }}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`px-8 py-6 border-b-[3px] flex flex-wrap items-center justify-between gap-4 ${interactiveBoxClass}`}
+            style={{
+              backgroundColor: palette.primaryHex,
+              color: palette.textOnPrimary,
+              borderColor: brutalBorder,
+            }}
+          >
+            <div className="flex items-center gap-4">
+              {renderLogo('w-14 h-14', true)}
+              <div>
+                <span
+                  className="inline-block px-2 py-0.5 text-[10px] font-black uppercase tracking-widest mb-1 border-2"
+                  style={{
+                    backgroundColor: brutalInk,
+                    color: isDark ? '#000000' : '#FFFFFF',
+                    borderColor: brutalInk,
+                  }}
+                >
+                  INVOICE // #{invoice.invoiceNumber || 'INV-001'}
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-tight">
+                  {senderTitle}
+                </h2>
+              </div>
+            </div>
+            <div className="text-right font-mono text-xs font-bold space-y-0.5">
+              {invoice.sender.websiteOrSocial && <p>{invoice.sender.websiteOrSocial}</p>}
+              {invoice.sender.email && <p>{invoice.sender.email}</p>}
+              {invoice.sender.phone && <p>{invoice.sender.phone}</p>}
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-9 space-y-6' : 'p-6 sm:p-9 space-y-6'}>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+              <div
+                className="sm:col-span-7 p-4 border-2"
+                style={{
+                  borderColor: brutalBorder,
+                  backgroundColor: isDark ? '#141820' : '#FFFFFF',
+                  boxShadow: `4px 4px 0px ${brutalBorder}`,
+                }}
+              >
+                {renderBillToBlock()}
+              </div>
+              <div
+                onClick={() => !forExport && onJumpToStep?.(3)}
+                className={`sm:col-span-5 p-4 border-2 flex flex-col justify-between ${interactiveBoxClass}`}
+                style={{
+                  borderColor: brutalBorder,
+                  backgroundColor: palette.primaryHex,
+                  color: palette.textOnPrimary,
+                  boxShadow: `4px 4px 0px ${brutalBorder}`,
+                }}
+              >
+                <span className="text-[10px] font-black uppercase tracking-widest">
+                  {hasTds ? 'NET PAYABLE' : 'AMOUNT DUE'}
+                </span>
+                <p className="text-3xl font-mono font-black tabular-nums my-1">{formattedPayable}</p>
+                <p className="text-[11px] font-mono font-bold">
+                  ISSUED {invoice.issueDate || '—'} · DUE {invoice.dueDate || '—'}
+                </p>
+              </div>
+            </div>
+
+            {invoice.projectTitle.trim() && (
+              <div
+                className="px-4 py-2.5 border-2 font-bold text-sm uppercase tracking-wide"
+                style={{ borderColor: brutalBorder, backgroundColor: palette.softBgHex }}
+              >
+                PROJECT: {invoice.projectTitle}
+              </div>
+            )}
+
+            {renderDeliverablesTable({ showIndex: true, fullBorders: true })}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: Y2K POP CHROME ---
+  if (isY2kChrome) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`px-8 py-8 text-white ${interactiveBoxClass}`}
+            style={{
+              background: `linear-gradient(135deg, ${palette.primaryHex} 0%, #8B5CF6 55%, #06B6D4 100%)`,
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                {renderLogo('w-14 h-14', true)}
+                <div>
+                  <span className="inline-block px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-white/25 text-white mb-1.5">
+                    ★ CREATOR BILLING · #{invoice.invoiceNumber || 'INV-001'}
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                    {senderTitle}
+                  </h2>
+                  {invoice.sender.tagline && (
+                    <p className="text-xs text-white/90 mt-0.5 font-medium">
+                      {invoice.sender.tagline}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="px-5 py-3 rounded-2xl bg-white/20 border border-white/40 text-right">
+                <span className="block text-[10px] uppercase tracking-widest text-white/90 font-bold">
+                  {hasTds ? 'Net Payable' : 'Total Due'}
+                </span>
+                <p className="text-2xl font-mono font-black tabular-nums text-white">
+                  {formattedPayable}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-6' : 'p-6 sm:p-9 space-y-6'}>
+            <div
+              className="grid grid-cols-1 sm:grid-cols-12 gap-5 p-5 rounded-2xl border-2"
+              style={{ borderColor: palette.primaryHex, backgroundColor: palette.softBgHex }}
+            >
+              <div className="sm:col-span-7">{renderBillToBlock()}</div>
+              <div className="sm:col-span-5 sm:text-right space-y-2 text-xs">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase" style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}>
+                    Issued {invoice.issueDate || '—'}
+                  </span>
+                </div>
+                <p className="font-mono font-bold text-sm" style={{ color: titleInk }}>
+                  Due: {invoice.dueDate || '—'}
+                </p>
+                {invoice.projectTitle.trim() && (
+                  <p className="text-xs font-semibold" style={{ color: palette.primaryHex }}>
+                    {invoice.projectTitle}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {renderDeliverablesTable()}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: ACID ZINE ---
+  if (isAcidZine) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-row`}
+      >
+        <div className="w-3 sm:w-4 shrink-0" style={{ backgroundColor: palette.primaryHex }} />
+        <div className="flex-1 flex flex-col justify-between">
+          <div className={forExport ? 'p-10 space-y-7' : 'p-6 sm:p-9 space-y-7'}>
+            <div className="flex flex-wrap items-start justify-between gap-5 pb-5 border-b-2" style={{ borderColor: palette.primaryHex }}>
+              <div onClick={() => !forExport && onJumpToStep?.(1)} className={interactiveBoxClass}>
+                <div className="flex items-center gap-3">
+                  {renderLogo('w-12 h-12', false)}
+                  <div>
+                    <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-tight" style={{ color: titleInk }}>
+                      {senderTitle}
+                    </h2>
+                    <p className="font-mono text-xs mt-0.5" style={{ color: palette.primaryHex }}>
+                      {[invoice.sender.websiteOrSocial, invoice.sender.email].filter(Boolean).join(' // ') || 'INDEPENDENT CREATOR'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                onClick={() => !forExport && onJumpToStep?.(3)}
+                className={`px-4 py-2 font-mono text-right ${interactiveBoxClass}`}
+                style={{
+                  backgroundColor: palette.primaryHex,
+                  color: palette.textOnPrimary,
+                  transform: 'rotate(-1.5deg)',
+                }}
+              >
+                <span className="block text-[10px] font-black uppercase tracking-widest">
+                  INVOICE #{invoice.invoiceNumber || 'INV-001'}
+                </span>
+                <span className="text-xl font-black tabular-nums">{formattedPayable}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 font-mono text-xs">
+              <div className="flex-1 min-w-[200px]">{renderBillToBlock()}</div>
+              <div className="space-y-1 text-right">
+                <p style={{ color: mutedInk }}>ISSUED // <strong style={{ color: titleInk }}>{invoice.issueDate || '—'}</strong></p>
+                <p style={{ color: palette.primaryHex }}>DUE // <strong>{invoice.dueDate || '—'}</strong></p>
+              </div>
+            </div>
+
+            {invoice.projectTitle.trim() && (
+              <div
+                className="px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider border-l-4"
+                style={{ borderColor: palette.primaryHex, backgroundColor: palette.softBgHex }}
+              >
+                CAMPAIGN: {invoice.projectTitle}
+              </div>
+            )}
+
+            {renderDeliverablesTable({ showIndex: true })}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+          {renderFooterNotes()}
+        </div>
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: SUNSET POP (CANDY GRADIENT) ---
+  if (isCandyGradient) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`px-8 py-8 text-white flex flex-wrap items-end justify-between gap-5 ${interactiveBoxClass}`}
+            style={{
+              background: `linear-gradient(120deg, ${palette.primaryHex} 0%, #EC4899 55%, #F59E0B 100%)`,
+            }}
+          >
+            <div className="flex items-center gap-4">
+              {renderLogo('w-14 h-14', true)}
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-white/85">
+                  Creator Invoice
+                </p>
+                <h2 className="text-3xl font-extrabold tracking-tight text-white mt-0.5">
+                  {senderTitle}
+                </h2>
+                {invoice.sender.tagline && (
+                  <p className="text-xs text-white/90 mt-0.5">{invoice.sender.tagline}</p>
+                )}
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="font-mono text-sm font-bold text-white/90">
+                #{invoice.invoiceNumber || 'INV-001'}
+              </p>
+              <p className="text-3xl font-mono font-black tabular-nums text-white mt-0.5">
+                {formattedPayable}
+              </p>
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-6' : 'p-6 sm:p-9 space-y-6'}>
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="p-3 rounded-xl border" style={{ backgroundColor: palette.softBgHex, borderColor: palette.borderHex }}>
+                <span className="block text-[10px] font-bold uppercase tracking-wider" style={{ color: palette.primaryHex }}>Issued</span>
+                <span className="text-xs font-mono font-bold mt-0.5 block">{invoice.issueDate || '—'}</span>
+              </div>
+              <div className="p-3 rounded-xl border" style={{ backgroundColor: palette.softBgHex, borderColor: palette.borderHex }}>
+                <span className="block text-[10px] font-bold uppercase tracking-wider" style={{ color: palette.primaryHex }}>Due Date</span>
+                <span className="text-xs font-mono font-bold mt-0.5 block">{invoice.dueDate || '—'}</span>
+              </div>
+              <div className="p-3 rounded-xl border" style={{ backgroundColor: palette.primaryHex, borderColor: palette.primaryHex, color: palette.textOnPrimary }}>
+                <span className="block text-[10px] font-bold uppercase tracking-wider opacity-85">Payable</span>
+                <span className="text-xs font-mono font-black mt-0.5 block">{formattedPayable}</span>
+              </div>
+            </div>
+
+            {renderBillToBlock()}
+
+            {invoice.projectTitle.trim() && (
+              <div className="px-4 py-3 rounded-xl border font-semibold text-sm" style={{ borderColor: palette.primaryHex, backgroundColor: palette.softBgHex }}>
+                {invoice.projectTitle}
+              </div>
+            )}
+
+            {renderDeliverablesTable()}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: RETRO ARCADE ---
+  if (isRetroArcade) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={{
+          ...sheetStyle,
+          backgroundColor: '#090514',
+          borderColor: palette.primaryHex,
+          borderWidth: '3px',
+          boxShadow: `inset 0 0 0 4px #090514, inset 0 0 0 6px ${palette.primaryHex}88`,
+        }}
+        className={`${sheetFrameClass} flex flex-col justify-between font-mono p-2`}
+      >
+        <div className={forExport ? 'p-8 space-y-6' : 'p-5 sm:p-8 space-y-6'}>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`p-5 border-2 flex flex-wrap items-center justify-between gap-4 ${interactiveBoxClass}`}
+            style={{ borderColor: palette.primaryHex, backgroundColor: '#130A2A' }}
+          >
+            <div className="flex items-center gap-3.5">
+              {renderLogo('w-12 h-12', true)}
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.25em]" style={{ color: palette.primaryHex }}>
+                  [ QUEST BILLING // {invoice.invoiceNumber || 'INV-001'} ]
+                </p>
+                <h2 className="text-xl sm:text-2xl font-black uppercase text-white mt-0.5">
+                  {senderTitle}
+                </h2>
+              </div>
+            </div>
+            <div className="text-right">
+              <span className="block text-[10px] uppercase" style={{ color: palette.primaryHex }}>
+                TOTAL SCORE
+              </span>
+              <span className="text-2xl font-black tabular-nums text-white">{formattedPayable}</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+            <div className="sm:col-span-7 p-4 border" style={{ borderColor: `${palette.primaryHex}66`, backgroundColor: '#110924' }}>
+              {renderBillToBlock()}
+            </div>
+            <div className="sm:col-span-5 p-4 border space-y-1.5 text-xs" style={{ borderColor: `${palette.primaryHex}66`, backgroundColor: '#110924' }}>
+              <p style={{ color: '#A78BFA' }}>ISSUED: <span className="text-white font-bold">{invoice.issueDate || '—'}</span></p>
+              <p style={{ color: palette.primaryHex }}>DUE: <span className="font-bold">{invoice.dueDate || '—'}</span></p>
+              {invoice.projectTitle.trim() && (
+                <p className="pt-1 text-white font-semibold">{invoice.projectTitle}</p>
+              )}
+            </div>
+          </div>
+
+          {renderDeliverablesTable({ showIndex: true })}
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+            <div className="md:col-span-7">{renderBankCard(false)}</div>
+            <div className="md:col-span-5">{renderTotalsBlock()}</div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: HYPE DROP ---
+  if (isHypeDrop) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`px-8 sm:px-10 py-8 ${interactiveBoxClass}`}
+            style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.28em] opacity-80">
+                  STUDIO RELEASE // {invoice.issueDate || '—'}
+                </p>
+                <h2 className="text-4xl sm:text-5xl font-black uppercase tracking-tighter leading-none mt-1">
+                  {senderTitle}
+                </h2>
+              </div>
+              <div className="text-right font-mono">
+                <span className="block text-[10px] uppercase tracking-[0.2em] opacity-80">DROP REF</span>
+                <span className="text-2xl font-black">#{invoice.invoiceNumber || 'INV-001'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="px-8 sm:px-10 py-3 grid grid-cols-3 gap-4 border-b-2 font-mono text-xs"
+            style={{ borderColor: palette.primaryHex, backgroundColor: palette.softBgHex }}
+          >
+            <div>
+              <span className="block text-[10px] uppercase" style={{ color: mutedInk }}>ISSUED</span>
+              <strong style={{ color: titleInk }}>{invoice.issueDate || '—'}</strong>
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase" style={{ color: palette.primaryHex }}>DUE BY</span>
+              <strong style={{ color: titleInk }}>{invoice.dueDate || '—'}</strong>
+            </div>
+            <div className="text-right">
+              <span className="block text-[10px] uppercase" style={{ color: mutedInk }}>PAYABLE</span>
+              <strong className="text-sm" style={{ color: palette.primaryHex }}>{formattedPayable}</strong>
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-7' : 'p-6 sm:p-10 space-y-7'}>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              {renderBillToBlock()}
+              {invoice.projectTitle.trim() && (
+                <div className="text-right max-w-xs">
+                  <span className="block text-[10px] font-mono uppercase tracking-wider" style={{ color: mutedInk }}>PROJECT</span>
+                  <p className="text-sm font-extrabold uppercase mt-0.5">{invoice.projectTitle}</p>
+                </div>
+              )}
+            </div>
+
+            {renderDeliverablesTable({ showIndex: true })}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: BUBBLE STUDIO ---
+  if (isBubbleStudio) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={{ ...sheetStyle, borderColor: palette.primaryHex, borderWidth: '2px' }}
+        className={`${sheetFrameClass} flex flex-col justify-between p-4 sm:p-6`}
+      >
+        <div
+          className="flex-1 flex flex-col justify-between rounded-2xl border-2 overflow-hidden"
+          style={{ borderColor: palette.borderHex }}
+        >
+          <div className={forExport ? 'p-9 space-y-6' : 'p-6 sm:p-8 space-y-6'}>
+            <div
+              onClick={() => !forExport && onJumpToStep?.(1)}
+              className={`p-5 rounded-2xl border-2 flex flex-wrap items-center justify-between gap-4 ${interactiveBoxClass}`}
+              style={{ backgroundColor: palette.softBgHex, borderColor: palette.primaryHex }}
+            >
+              <div className="flex items-center gap-3.5">
+                {renderLogo('w-13 h-13', false)}
+                <div>
+                  <span
+                    className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider mb-1"
+                    style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
+                  >
+                    Invoice · #{invoice.invoiceNumber || 'INV-001'}
+                  </span>
+                  <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: titleInk }}>
+                    {senderTitle}
+                  </h2>
+                </div>
+              </div>
+
+              <div
+                className="px-4 py-2.5 rounded-2xl text-right"
+                style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
+              >
+                <span className="block text-[10px] uppercase tracking-wider opacity-85">Amount Due</span>
+                <span className="text-xl font-mono font-black tabular-nums">{formattedPayable}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+              <div className="sm:col-span-7 p-4 rounded-2xl border" style={{ borderColor: palette.borderHex }}>
+                {renderBillToBlock()}
+              </div>
+              <div className="sm:col-span-5 p-4 rounded-2xl border space-y-1.5 text-xs" style={{ borderColor: palette.borderHex, backgroundColor: palette.softBgHex }}>
+                <p style={{ color: mutedInk }}>Issued: <strong style={{ color: titleInk }}>{invoice.issueDate || '—'}</strong></p>
+                <p style={{ color: palette.primaryHex }}>Due: <strong>{invoice.dueDate || '—'}</strong></p>
+                {invoice.projectTitle.trim() && (
+                  <p className="font-semibold pt-1" style={{ color: titleInk }}>{invoice.projectTitle}</p>
+                )}
+              </div>
+            </div>
+
+            {renderDeliverablesTable()}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+          {renderFooterNotes()}
+        </div>
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: SPLIT SIDEBAR ---
   if (isSidebar) {
     return (
       <article
         aria-label={forExport ? undefined : 'Live invoice document preview'}
         data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
         data-template={invoice.templateId}
-        style={{ backgroundColor: sheetBg, color: titleInk, borderColor: borderCol }}
-        className={
-          forExport
-            ? 'w-[794px] min-h-[1123px] flex flex-row'
-            : 'invoice-paper border rounded-2xl shadow-xs overflow-hidden flex flex-col md:flex-row'
-        }
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col md:flex-row ${forExport ? 'flex-row' : ''}`}
       >
-        {/* Colored Vertical Left Sidebar */}
         <aside
-          className={`${
-            forExport ? 'w-[275px] shrink-0' : 'md:w-[35%] shrink-0'
-          } p-7 flex flex-col justify-between gap-8`}
-          style={{
-            backgroundColor: palette.primaryHex,
-            color: palette.textOnPrimary,
-          }}
+          className={`${forExport ? 'w-[275px] shrink-0' : 'md:w-[35%] shrink-0'} p-7 flex flex-col justify-between gap-8`}
+          style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
         >
           <div className="space-y-6">
             <div
@@ -678,77 +1517,31 @@ export function InvoicePreview({
             >
               {renderLogo('w-16 h-16', true)}
               <div>
-                <h2 className="text-xl font-bold leading-snug tracking-tight">
-                  {senderTitle}
-                </h2>
+                <h2 className="text-xl font-bold leading-snug tracking-tight">{senderTitle}</h2>
                 {invoice.sender.tagline && (
-                  <p className="mt-1 text-xs opacity-85">
-                    {invoice.sender.tagline}
-                  </p>
+                  <p className="mt-1 text-xs opacity-85">{invoice.sender.tagline}</p>
                 )}
               </div>
               <div className="space-y-1 text-xs opacity-85 pt-2 border-t border-white/20">
                 {invoice.sender.email && <p>{invoice.sender.email}</p>}
                 {invoice.sender.phone && <p>{invoice.sender.phone}</p>}
-                {invoice.sender.websiteOrSocial && (
-                  <p>{invoice.sender.websiteOrSocial}</p>
-                )}
+                {invoice.sender.websiteOrSocial && <p>{invoice.sender.websiteOrSocial}</p>}
                 {invoice.sender.address && <p>{invoice.sender.address}</p>}
-                {invoice.sender.taxId && (
-                  <p className="font-mono">{invoice.sender.taxId}</p>
-                )}
+                {invoice.sender.taxId && <p className="font-mono">{invoice.sender.taxId}</p>}
               </div>
             </div>
-
             {renderBankCard(true)}
           </div>
-
           <div className="text-[11px] opacity-80 space-y-1 pt-4 border-t border-white/20">
             <p className="uppercase tracking-wider font-semibold">Invoice Ref</p>
-            <p className="font-mono font-bold text-sm">
-              {invoice.invoiceNumber || 'INV-001'}
-            </p>
+            <p className="font-mono font-bold text-sm">{invoice.invoiceNumber || 'INV-001'}</p>
           </div>
         </aside>
 
-        {/* Right Main Content Sheet */}
         <div className="flex-1 flex flex-col justify-between">
           <div className={forExport ? 'p-10 space-y-8' : 'p-7 sm:p-9 space-y-8'}>
             <div className="flex items-start justify-between gap-4 pb-5 border-b" style={{ borderColor: borderCol }}>
-              <div
-                onClick={() => !forExport && onJumpToStep?.(2)}
-                className={`space-y-1 ${interactiveBoxClass}`}
-              >
-                <p
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: palette.primaryHex }}
-                >
-                  Bill To
-                </p>
-                <p
-                  className="text-lg font-bold"
-                  style={{ color: isClientPlaceholder ? mutedInk : titleInk }}
-                >
-                  {clientPrimary}
-                </p>
-                {invoice.client.company && invoice.client.name && (
-                  <p className="text-sm" style={{ color: bodyInk }}>
-                    Attn: {invoice.client.name}
-                  </p>
-                )}
-                {invoice.client.address && (
-                  <p className="text-xs leading-relaxed" style={{ color: mutedInk }}>
-                    {invoice.client.address}
-                  </p>
-                )}
-                {(invoice.client.email || invoice.client.phone) && (
-                  <p className="text-xs pt-1 flex flex-wrap gap-x-3" style={{ color: bodyInk }}>
-                    {invoice.client.email && <span>{invoice.client.email}</span>}
-                    {invoice.client.phone && <span>{invoice.client.phone}</span>}
-                  </p>
-                )}
-              </div>
-
+              {renderBillToBlock()}
               <div
                 onClick={() => !forExport && onJumpToStep?.(3)}
                 className={`text-right space-y-2 shrink-0 ${interactiveBoxClass}`}
@@ -788,35 +1581,435 @@ export function InvoicePreview({
             )}
 
             {renderDeliverablesTable()}
-
             <div className="flex justify-end pt-2">
               <div className="w-full sm:w-72">{renderTotalsBlock()}</div>
             </div>
           </div>
-
           {renderFooterNotes()}
         </div>
       </article>
     );
   }
 
-  // --- ALL OTHER 7 DISTINCT ARCHITECTURAL TEMPLATES ---
+  // --- TEMPLATE: MODERN RECEIPT ---
+  if (isReceipt) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div className={forExport ? 'max-w-[560px] w-full mx-auto px-10 py-12 space-y-6' : 'max-w-[560px] w-full mx-auto px-6 sm:px-9 py-9 space-y-6'}>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`text-center space-y-1.5 pb-5 ${interactiveBoxClass}`}
+            style={{ borderBottom: `1px dashed ${borderCol}` }}
+          >
+            {invoice.sender.logoDataUrl && (
+              <div className="flex justify-center mb-2">{renderLogo('w-12 h-12', false)}</div>
+            )}
+            <p className="font-mono text-[10px] uppercase tracking-[0.26em]" style={{ color: palette.primaryHex }}>
+              Payment Receipt · Invoice
+            </p>
+            <h2 className="text-2xl font-bold tracking-tight" style={{ color: isSenderPlaceholder ? mutedInk : titleInk }}>
+              {senderTitle}
+            </h2>
+            <p className="text-xs font-mono" style={{ color: mutedInk }}>
+              {[invoice.sender.email, invoice.sender.phone, invoice.sender.taxId].filter(Boolean).join(' · ') || '—'}
+            </p>
+          </div>
+
+          <div
+            className="grid grid-cols-3 gap-3 text-center py-3 px-4 rounded-lg border font-mono text-xs"
+            style={{ backgroundColor: palette.softBgHex, borderColor: palette.borderHex }}
+          >
+            <div>
+              <span className="block text-[10px] uppercase" style={{ color: mutedInk }}>Ref #</span>
+              <span className="font-bold" style={{ color: titleInk }}>{invoice.invoiceNumber || 'INV-001'}</span>
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase" style={{ color: mutedInk }}>Issued</span>
+              <span className="tabular-nums" style={{ color: titleInk }}>{invoice.issueDate || '—'}</span>
+            </div>
+            <div>
+              <span className="block text-[10px] uppercase" style={{ color: palette.primaryHex }}>Due</span>
+              <span className="tabular-nums font-bold" style={{ color: titleInk }}>{invoice.dueDate || '—'}</span>
+            </div>
+          </div>
+
+          <div className="pb-4" style={{ borderBottom: `1px dashed ${borderCol}` }}>
+            {renderBillToBlock()}
+          </div>
+
+          {renderDeliverablesTable()}
+
+          <div className="pt-2">{renderTotalsBlock()}</div>
+
+          <div className="pt-2" style={{ borderTop: `1px dashed ${borderCol}` }}>
+            <div className="pt-4">{renderBankCard(true)}</div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: LUXURY ATELIER ---
+  if (isAtelier) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between p-4 sm:p-6`}
+      >
+        <div
+          className="flex-1 flex flex-col justify-between border p-1.5"
+          style={{ borderColor: palette.primaryHex }}
+        >
+          <div
+            className="flex-1 flex flex-col justify-between border"
+            style={{ borderColor: borderCol }}
+          >
+            <div className={forExport ? 'px-10 py-10 space-y-8' : 'px-6 sm:px-10 py-8 space-y-8'}>
+              <div
+                onClick={() => !forExport && onJumpToStep?.(1)}
+                className={`text-center space-y-2 pb-6 border-b ${interactiveBoxClass}`}
+                style={{ borderColor: borderCol }}
+              >
+                {invoice.sender.logoDataUrl && (
+                  <div className="flex justify-center mb-3">{renderLogo('w-12 h-12', false)}</div>
+                )}
+                <p className="text-[10px] uppercase tracking-[0.35em]" style={{ color: palette.primaryHex }}>
+                  Invoice · {invoice.invoiceNumber || 'INV-001'}
+                </p>
+                <h2 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight" style={{ color: isSenderPlaceholder ? mutedInk : titleInk }}>
+                  {senderTitle}
+                </h2>
+                {invoice.sender.tagline && (
+                  <p className="text-xs italic font-serif" style={{ color: mutedInk }}>
+                    {invoice.sender.tagline}
+                  </p>
+                )}
+                <p className="text-[11px] pt-1" style={{ color: mutedInk }}>
+                  {[invoice.sender.address, invoice.sender.email, invoice.sender.websiteOrSocial].filter(Boolean).join('  ·  ')}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-start">
+                <div className="sm:col-span-7">{renderBillToBlock()}</div>
+                <div className="sm:col-span-5 sm:text-right space-y-2 text-xs">
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-[0.2em]" style={{ color: mutedInk }}>
+                      Date Issued
+                    </span>
+                    <span className="font-mono tabular-nums" style={{ color: titleInk }}>{invoice.issueDate || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-[0.2em]" style={{ color: palette.primaryHex }}>
+                      Payment Due
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold" style={{ color: titleInk }}>{invoice.dueDate || '—'}</span>
+                  </div>
+                </div>
+              </div>
+
+              {invoice.projectTitle.trim() && (
+                <div className="text-center py-3 border-y" style={{ borderColor: borderCol }}>
+                  <p className="font-serif text-sm italic" style={{ color: titleInk }}>
+                    {invoice.projectTitle}
+                  </p>
+                </div>
+              )}
+
+              {renderDeliverablesTable()}
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+                <div className="md:col-span-7">{renderBankCard(false)}</div>
+                <div className="md:col-span-5">{renderTotalsBlock()}</div>
+              </div>
+            </div>
+            {renderFooterNotes()}
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: AGENCY POSTER ---
+  if (isBoldPoster) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div>
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`px-8 sm:px-10 pt-8 pb-6 flex items-end justify-between gap-4 border-b-4 ${interactiveBoxClass}`}
+            style={{ borderColor: palette.primaryHex }}
+          >
+            <div>
+              <p
+                className="text-5xl sm:text-6xl font-extrabold leading-[0.88] tracking-[-0.04em]"
+                style={{ color: palette.primaryHex }}
+              >
+                INVOICE
+              </p>
+              <p className="mt-2 font-mono text-xs uppercase tracking-[0.2em]" style={{ color: mutedInk }}>
+                #{invoice.invoiceNumber || 'INV-001'} · Due {invoice.dueDate || '—'}
+              </p>
+            </div>
+            <div className="text-right space-y-1">
+              <p className="text-lg font-bold tracking-tight" style={{ color: titleInk }}>
+                {senderTitle}
+              </p>
+              {invoice.sender.websiteOrSocial && (
+                <p className="text-xs font-medium" style={{ color: palette.primaryHex }}>
+                  {invoice.sender.websiteOrSocial}
+                </p>
+              )}
+              {invoice.sender.email && (
+                <p className="text-xs" style={{ color: mutedInk }}>{invoice.sender.email}</p>
+              )}
+            </div>
+          </div>
+
+          <div
+            className="px-8 sm:px-10 py-4 flex flex-wrap items-center justify-between gap-4"
+            style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
+          >
+            <div>
+              <span className="block text-[10px] uppercase tracking-[0.2em] opacity-80">
+                {hasTds ? 'Net Payable' : 'Total Balance Due'}
+              </span>
+              <span className="text-2xl font-mono font-bold tabular-nums">{formattedPayable}</span>
+            </div>
+            <div className="text-right text-xs opacity-90">
+              <p className="font-semibold">{invoice.projectTitle || 'Creative Services & Deliverables'}</p>
+              <p className="font-mono">Issued {invoice.issueDate || '—'}</p>
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-7' : 'p-7 sm:p-10 space-y-7'}>
+            {renderBillToBlock()}
+            {renderDeliverablesTable()}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: DUAL-TONE SPLIT HEADER ---
+  if (isSplitHeader) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={sheetStyle}
+        className={`${sheetFrameClass} flex flex-col justify-between`}
+      >
+        <div>
+          <div className={`grid ${forExport ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>
+            <div
+              onClick={() => !forExport && onJumpToStep?.(1)}
+              className={`p-8 sm:p-9 space-y-3 border-b sm:border-r ${interactiveBoxClass}`}
+              style={{ backgroundColor: palette.softBgHex, borderColor: borderCol }}
+            >
+              {renderLogo('w-12 h-12', false)}
+              <div>
+                <h2 className="text-2xl font-bold tracking-tight" style={{ color: titleInk }}>
+                  {senderTitle}
+                </h2>
+                {invoice.sender.tagline && (
+                  <p className="text-xs mt-0.5" style={{ color: palette.primaryHex }}>
+                    {invoice.sender.tagline}
+                  </p>
+                )}
+              </div>
+              <div className="text-xs space-y-0.5" style={{ color: mutedInk }}>
+                {invoice.sender.address && <p>{invoice.sender.address}</p>}
+                {invoice.sender.email && <p>{invoice.sender.email}</p>}
+                {invoice.sender.phone && <p>{invoice.sender.phone}</p>}
+              </div>
+            </div>
+
+            <div
+              onClick={() => !forExport && onJumpToStep?.(3)}
+              className={`p-8 sm:p-9 flex flex-col justify-between gap-4 ${interactiveBoxClass}`}
+              style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11px] uppercase tracking-[0.22em] opacity-85">Invoice</span>
+                <span className="font-mono font-bold text-sm">{invoice.invoiceNumber || 'INV-001'}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] uppercase tracking-[0.2em] opacity-80">
+                  {hasTds ? 'Net Payable' : 'Amount Due'}
+                </span>
+                <p className="text-3xl font-mono font-bold tabular-nums mt-0.5">{formattedPayable}</p>
+              </div>
+              <div className="flex items-center justify-between text-xs opacity-90 pt-3 border-t border-white/25 font-mono">
+                <span>Issued {invoice.issueDate || '—'}</span>
+                <span>Due {invoice.dueDate || '—'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-7' : 'p-7 sm:p-10 space-y-7'}>
+            <div className="flex flex-wrap items-start justify-between gap-6">
+              {renderBillToBlock()}
+              {invoice.projectTitle.trim() && (
+                <div className="text-right max-w-xs">
+                  <p className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: mutedInk }}>
+                    Project Scope
+                  </p>
+                  <p className="text-sm font-semibold mt-0.5" style={{ color: titleInk }}>
+                    {invoice.projectTitle}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {renderDeliverablesTable()}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- TEMPLATE: BLUEPRINT MONO (ARCHITECT) ---
+  if (isArchitect) {
+    return (
+      <article
+        aria-label={forExport ? undefined : 'Live invoice document preview'}
+        data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
+        data-template={invoice.templateId}
+        style={{ ...sheetStyle, borderColor: palette.primaryHex }}
+        className={`${sheetFrameClass} flex flex-col justify-between border-2`}
+      >
+        <div>
+          <div
+            className="grid grid-cols-2 sm:grid-cols-4 border-b text-[10px] uppercase tracking-wider"
+            style={{ borderColor: palette.primaryHex, backgroundColor: palette.softBgHex }}
+          >
+            <div className="px-4 py-2.5 border-r" style={{ borderColor: borderCol }}>
+              <span style={{ color: mutedInk }}>DOC</span>
+              <p className="font-bold text-xs mt-0.5" style={{ color: palette.primaryHex }}>
+                {invoice.invoiceNumber || 'INV-001'}
+              </p>
+            </div>
+            <div className="px-4 py-2.5 sm:border-r" style={{ borderColor: borderCol }}>
+              <span style={{ color: mutedInk }}>ISSUED</span>
+              <p className="font-semibold text-xs mt-0.5 tabular-nums">{invoice.issueDate || '—'}</p>
+            </div>
+            <div className="px-4 py-2.5 border-t sm:border-t-0 border-r" style={{ borderColor: borderCol }}>
+              <span style={{ color: mutedInk }}>DUE</span>
+              <p className="font-bold text-xs mt-0.5 tabular-nums" style={{ color: palette.primaryHex }}>
+                {invoice.dueDate || '—'}
+              </p>
+            </div>
+            <div className="px-4 py-2.5 border-t sm:border-t-0">
+              <span style={{ color: mutedInk }}>BALANCE</span>
+              <p className="font-bold text-xs mt-0.5 tabular-nums">{formattedPayable}</p>
+            </div>
+          </div>
+
+          <div className={forExport ? 'p-10 space-y-7' : 'p-7 sm:p-10 space-y-7'}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pb-6 border-b" style={{ borderColor: borderCol }}>
+              <div onClick={() => !forExport && onJumpToStep?.(1)} className={`space-y-1 ${interactiveBoxClass}`}>
+                <p className="text-[10px] uppercase tracking-widest" style={{ color: palette.primaryHex }}>
+                  01 // FROM
+                </p>
+                <h2 className="text-lg font-bold">{senderTitle}</h2>
+                <p className="text-[11px]" style={{ color: mutedInk }}>
+                  {[invoice.sender.address, invoice.sender.email, invoice.sender.taxId].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <div>{renderBillToBlock()}</div>
+            </div>
+
+            {invoice.projectTitle.trim() && (
+              <div className="text-xs px-3 py-2 border" style={{ borderColor: borderCol }}>
+                <span style={{ color: palette.primaryHex }}>SPEC // </span>
+                <span className="font-semibold">{invoice.projectTitle}</span>
+              </div>
+            )}
+
+            {renderDeliverablesTable({ showIndex: true })}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-2 items-start">
+              <div className="md:col-span-7">{renderBankCard(false)}</div>
+              <div className="md:col-span-5">{renderTotalsBlock()}</div>
+            </div>
+          </div>
+        </div>
+        {renderFooterNotes()}
+      </article>
+    );
+  }
+
+  // --- REMAINING TEMPLATES: EDITORIAL, CREATOR, SWISS, PASTEL, CLASSIC, NOCTURNE, MINIMAL, EXECUTIVE, LEDGER-PRO, HERITAGE ---
   return (
     <article
       aria-label={forExport ? undefined : 'Live invoice document preview'}
       data-testid={forExport ? 'invoice-export-sheet' : 'invoice-preview-sheet'}
       data-template={invoice.templateId}
-      style={{ backgroundColor: sheetBg, color: titleInk, borderColor: borderCol }}
-      className={
-        forExport
-          ? 'w-[794px] min-h-[1123px] flex flex-col justify-between'
-          : 'invoice-paper border rounded-2xl shadow-xs overflow-hidden'
-      }
+      style={sheetStyle}
+      className={`${sheetFrameClass} flex flex-col justify-between`}
     >
       <div>
-        {/* SWISS TOP GEOMETRIC ACCENT BAR */}
-        {isSwiss && (
-          <div className="h-3 w-full" style={{ backgroundColor: palette.primaryHex }} />
+        {/* TOP ACCENT BAR FOR SWISS / EXECUTIVE / HERITAGE */}
+        {(isSwiss || isExecutive) && (
+          <div
+            className={isExecutive ? 'h-2.5 w-full' : 'h-3 w-full'}
+            style={{ backgroundColor: palette.primaryHex }}
+          />
+        )}
+
+        {/* HERITAGE CREST TOP BANNER */}
+        {isHeritage && (
+          <div
+            onClick={() => !forExport && onJumpToStep?.(1)}
+            className={`px-9 py-7 border-b-2 text-center space-y-2 ${interactiveBoxClass}`}
+            style={{
+              backgroundColor: palette.softBgHex,
+              borderColor: palette.primaryHex,
+            }}
+          >
+            <div className="flex justify-center">{renderLogo('w-14 h-14', false)}</div>
+            <h2 className="font-serif text-3xl font-semibold tracking-tight" style={{ color: titleInk }}>
+              {senderTitle}
+            </h2>
+            {invoice.sender.tagline && (
+              <p className="text-xs uppercase tracking-[0.2em]" style={{ color: palette.primaryHex }}>
+                {invoice.sender.tagline}
+              </p>
+            )}
+            <p className="text-[11px]" style={{ color: mutedInk }}>
+              {[invoice.sender.address, invoice.sender.email, invoice.sender.phone, invoice.sender.taxId]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
         )}
 
         {/* CREATOR FULL-BLEED COLOR BANNER HEADER */}
@@ -835,25 +2028,16 @@ export function InvoicePreview({
             <div className="flex items-center gap-4">
               {renderLogo('w-14 h-14', true)}
               <div>
-                <h2
-                  className={`text-2xl font-bold tracking-tight ${
-                    isSenderPlaceholder ? 'opacity-80' : ''
-                  }`}
-                >
+                <h2 className={`text-2xl font-bold tracking-tight ${isSenderPlaceholder ? 'opacity-80' : ''}`}>
                   {senderTitle}
                 </h2>
                 {invoice.sender.tagline && (
-                  <p className="text-xs opacity-90 mt-1">
-                    {invoice.sender.tagline}
-                  </p>
+                  <p className="text-xs opacity-90 mt-1">{invoice.sender.tagline}</p>
                 )}
               </div>
             </div>
-
             <div className="text-right shrink-0">
-              <span className="block text-[11px] uppercase tracking-[0.2em] opacity-85">
-                Invoice
-              </span>
+              <span className="block text-[11px] uppercase tracking-[0.2em] opacity-85">Invoice</span>
               <p className="mt-1 text-xl font-mono font-bold tabular-nums">
                 {invoice.invoiceNumber || 'INV-001'}
               </p>
@@ -866,7 +2050,7 @@ export function InvoicePreview({
           {isPastel && (
             <div
               onClick={() => !forExport && onJumpToStep?.(1)}
-              className={`p-6 rounded-2xl border flex items-start justify-between gap-6 ${interactiveBoxClass}`}
+              className={`p-6 rounded-xl border flex items-start justify-between gap-6 ${interactiveBoxClass}`}
               style={{
                 backgroundColor: palette.softBgHex,
                 borderColor: palette.borderHex,
@@ -897,7 +2081,7 @@ export function InvoicePreview({
               </div>
               <div className="text-right shrink-0">
                 <span
-                  className="inline-block px-3 py-1 rounded-md text-xs font-bold uppercase tracking-wider"
+                  className="inline-block px-3 py-1 rounded text-[11px] font-bold uppercase tracking-wider"
                   style={{ backgroundColor: palette.primaryHex, color: palette.textOnPrimary }}
                 >
                   Invoice
@@ -909,16 +2093,16 @@ export function InvoicePreview({
             </div>
           )}
 
-          {/* STANDARD / EDITORIAL / SWISS / CLASSIC / NOCTURNE / MINIMAL HEADER */}
-          {!isCreator && !isPastel && (
+          {/* STANDARD / EDITORIAL / SWISS / CLASSIC / NOCTURNE / MINIMAL / EXECUTIVE / LEDGER-PRO HEADER */}
+          {!isCreator && !isPastel && !isHeritage && (
             <div
               onClick={() => !forExport && onJumpToStep?.(1)}
               title={!forExport && onJumpToStep ? 'Click to edit your business details' : undefined}
               className={`flex items-start justify-between gap-6 pb-6 ${
-                isClassic ? 'border-b-4 border-double' : isSwiss ? 'border-b-2' : 'border-b'
+                isClassic ? 'border-b-4 border-double' : isSwiss || isExecutive ? 'border-b-2' : 'border-b'
               } ${interactiveBoxClass}`}
               style={{
-                borderColor: isClassic || isSwiss || isDark ? palette.primaryHex : borderCol,
+                borderColor: isClassic || isSwiss || isExecutive || isDark ? palette.primaryHex : borderCol,
               }}
             >
               <div className="flex items-start gap-4 max-w-md">
@@ -928,15 +2112,13 @@ export function InvoicePreview({
                     className={`text-2xl leading-tight tracking-tight ${
                       isEditorial
                         ? 'font-serif font-semibold'
-                        : isClassic
+                        : isClassic || isExecutive
                         ? 'font-serif font-bold'
                         : isSwiss
                         ? 'font-sans font-extrabold uppercase tracking-normal'
                         : 'font-sans font-bold'
                     }`}
-                    style={{
-                      color: isSenderPlaceholder ? mutedInk : titleInk,
-                    }}
+                    style={{ color: isSenderPlaceholder ? mutedInk : titleInk }}
                   >
                     {senderTitle}
                   </h2>
@@ -947,20 +2129,14 @@ export function InvoicePreview({
                   )}
                   <div className="mt-2 space-y-0.5 text-xs" style={{ color: mutedInk }}>
                     {invoice.sender.address && <p>{invoice.sender.address}</p>}
-                    {(invoice.sender.email ||
-                      invoice.sender.phone ||
-                      invoice.sender.websiteOrSocial) && (
+                    {(invoice.sender.email || invoice.sender.phone || invoice.sender.websiteOrSocial) && (
                       <p className="flex flex-wrap gap-x-2.5">
                         {invoice.sender.email && <span>{invoice.sender.email}</span>}
                         {invoice.sender.phone && <span>{invoice.sender.phone}</span>}
-                        {invoice.sender.websiteOrSocial && (
-                          <span>{invoice.sender.websiteOrSocial}</span>
-                        )}
+                        {invoice.sender.websiteOrSocial && <span>{invoice.sender.websiteOrSocial}</span>}
                       </p>
                     )}
-                    {invoice.sender.taxId && (
-                      <p className="font-mono">{invoice.sender.taxId}</p>
-                    )}
+                    {invoice.sender.taxId && <p className="font-mono">{invoice.sender.taxId}</p>}
                   </div>
                 </div>
               </div>
@@ -970,33 +2146,21 @@ export function InvoicePreview({
                   className="text-xs font-bold uppercase tracking-[0.2em]"
                   style={{ color: palette.primaryHex }}
                 >
-                  Invoice
+                  {isExecutive ? 'Tax Invoice' : isLedgerPro ? 'GST / Ledger' : 'Invoice'}
                 </p>
-                <p
-                  className="mt-1 text-xl font-mono font-bold tabular-nums"
-                  style={{ color: titleInk }}
-                >
+                <p className="mt-1 text-xl font-mono font-bold tabular-nums" style={{ color: titleInk }}>
                   {invoice.invoiceNumber || 'INV-001'}
                 </p>
-                {(isClassic || isSwiss) && (
+                {(isClassic || isSwiss || isExecutive || isLedgerPro) && (
                   <div
-                    className="mt-2.5 inline-block px-3 py-1 border text-xs font-mono font-semibold tabular-nums rounded"
+                    className="mt-2.5 inline-block px-3 py-1 border text-xs font-mono font-semibold tabular-nums rounded-sm"
                     style={{
                       backgroundColor: palette.softBgHex,
                       borderColor: palette.primaryHex,
                       color: palette.primaryHex,
                     }}
                   >
-                    {invoice.tdsEnabled && totals.tdsAmount > 0
-                      ? 'Net Payable'
-                      : 'Amount'}
-                    :{' '}
-                    {formatCurrency(
-                      invoice.tdsEnabled && totals.tdsAmount > 0
-                        ? totals.netPayable
-                        : totals.total,
-                      invoice.currency
-                    )}
+                    {hasTds ? 'Net Payable' : 'Amount'}: {formattedPayable}
                   </div>
                 )}
               </div>
@@ -1012,11 +2176,7 @@ export function InvoicePreview({
               invoice.sender.taxId) && (
               <div
                 className="flex flex-wrap items-center justify-between gap-4 px-4 py-2.5 rounded-lg border text-xs"
-                style={{
-                  backgroundColor: palette.softBgHex,
-                  borderColor: palette.borderHex,
-                  color: bodyInk,
-                }}
+                style={{ backgroundColor: palette.softBgHex, borderColor: palette.borderHex, color: bodyInk }}
               >
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   {invoice.sender.email && <span>{invoice.sender.email}</span>}
@@ -1036,48 +2196,33 @@ export function InvoicePreview({
               </div>
             )}
 
-          {/* SWISS BOXED METADATA BAR */}
-          {isSwiss ? (
+          {/* Metadata / Bill To */}
+          {isSwiss || isLedgerPro ? (
             <div
-              className={`grid ${
-                forExport ? 'grid-cols-12' : 'grid-cols-1 sm:grid-cols-12'
-              } border`}
+              className={`grid ${forExport ? 'grid-cols-12' : 'grid-cols-1 sm:grid-cols-12'} border`}
               style={{ borderColor: palette.primaryHex }}
             >
               <div
-                onClick={() => !forExport && onJumpToStep?.(2)}
-                className={`${
-                  forExport ? 'col-span-8' : 'sm:col-span-8'
-                } p-4 border-b sm:border-b-0 sm:border-r ${interactiveBoxClass}`}
+                className={`${forExport ? 'col-span-8' : 'sm:col-span-8'} p-4 border-b sm:border-b-0 sm:border-r`}
                 style={{ borderColor: palette.borderHex }}
               >
-                <p
-                  className="text-[10px] font-bold uppercase tracking-wider"
-                  style={{ color: palette.primaryHex }}
-                >
-                  Bill To
-                </p>
-                <p className="mt-1 text-base font-bold" style={{ color: isClientPlaceholder ? mutedInk : titleInk }}>
-                  {clientPrimary}
-                </p>
-                {invoice.client.company && invoice.client.name && (
-                  <p className="text-xs" style={{ color: bodyInk }}>Attn: {invoice.client.name}</p>
-                )}
-                {invoice.client.address && (
-                  <p className="text-xs mt-1" style={{ color: mutedInk }}>{invoice.client.address}</p>
-                )}
-                {(invoice.client.email || invoice.client.phone) && (
-                  <p className="text-xs mt-1 flex flex-wrap gap-x-3" style={{ color: bodyInk }}>
-                    {invoice.client.email && <span>{invoice.client.email}</span>}
-                    {invoice.client.phone && <span>{invoice.client.phone}</span>}
-                  </p>
-                )}
+                {renderBillToBlock()}
               </div>
               <div
                 onClick={() => !forExport && onJumpToStep?.(3)}
                 className={`${forExport ? 'col-span-4' : 'sm:col-span-4'} p-4 space-y-2.5 ${interactiveBoxClass}`}
                 style={{ backgroundColor: palette.softBgHex }}
               >
+                {isLedgerPro && (
+                  <div>
+                    <span className="block text-[10px] font-bold uppercase tracking-wider" style={{ color: mutedInk }}>
+                      Invoice No.
+                    </span>
+                    <span className="text-xs font-mono tabular-nums font-semibold" style={{ color: titleInk }}>
+                      {invoice.invoiceNumber || 'INV-001'}
+                    </span>
+                  </div>
+                )}
                 <div>
                   <span className="block text-[10px] font-bold uppercase tracking-wider" style={{ color: mutedInk }}>
                     Issue Date
@@ -1097,98 +2242,47 @@ export function InvoicePreview({
               </div>
             </div>
           ) : (
-            /* Bill To & Dates for Editorial / Minimal / Creator / Classic / Pastel / Nocturne */
             <div
-              className={`grid ${
-                forExport ? 'grid-cols-12' : 'grid-cols-1 sm:grid-cols-12'
-              } gap-6 ${
-                tpl === 'minimal' || isPastel || isDark
-                  ? 'p-5 rounded-xl border'
-                  : ''
+              className={`grid ${forExport ? 'grid-cols-12' : 'grid-cols-1 sm:grid-cols-12'} gap-6 ${
+                tpl === 'minimal' || isPastel || isDark ? 'p-5 rounded-lg border' : ''
               }`}
               style={
                 tpl === 'minimal' || isPastel || isDark
-                  ? {
-                      backgroundColor: isPastel ? cardBg : palette.softBgHex,
-                      borderColor: palette.borderHex,
-                    }
+                  ? { backgroundColor: isPastel ? cardBg : palette.softBgHex, borderColor: palette.borderHex }
                   : undefined
               }
             >
-              <div
-                onClick={() => !forExport && onJumpToStep?.(2)}
-                title={!forExport && onJumpToStep ? 'Click to edit client details' : undefined}
-                className={`${
-                  forExport ? 'col-span-7' : 'sm:col-span-7'
-                } space-y-1 ${interactiveBoxClass}`}
-              >
-                <p
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: palette.primaryHex }}
-                >
-                  Bill To
-                </p>
-                <p
-                  className="text-base font-semibold"
-                  style={{
-                    color: isClientPlaceholder ? mutedInk : titleInk,
-                  }}
-                >
-                  {clientPrimary}
-                </p>
-                {invoice.client.company && invoice.client.name && (
-                  <p className="text-sm" style={{ color: bodyInk }}>
-                    Attn: {invoice.client.name}
-                  </p>
-                )}
-                {invoice.client.address && (
-                  <p className="text-xs leading-relaxed" style={{ color: mutedInk }}>
-                    {invoice.client.address}
-                  </p>
-                )}
-                {(invoice.client.email || invoice.client.phone) && (
-                  <div
-                    className="pt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs"
-                    style={{ color: bodyInk }}
-                  >
-                    {invoice.client.email && <span>{invoice.client.email}</span>}
-                    {invoice.client.phone && <span>{invoice.client.phone}</span>}
-                  </div>
-                )}
+              <div className={forExport ? 'col-span-7' : 'sm:col-span-7'}>
+                {renderBillToBlock()}
               </div>
-
               <div
                 onClick={() => !forExport && onJumpToStep?.(3)}
                 title={!forExport && onJumpToStep ? 'Click to edit dates' : undefined}
-                className={`${
-                  forExport ? 'col-span-5 text-right' : 'sm:col-span-5 sm:text-right'
-                } space-y-2.5 ${interactiveBoxClass}`}
+                className={`${forExport ? 'col-span-5 text-right' : 'sm:col-span-5 sm:text-right'} space-y-2.5 ${interactiveBoxClass}`}
               >
+                {isHeritage && (
+                  <div>
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider" style={{ color: mutedInk }}>
+                      Invoice Reference
+                    </span>
+                    <span className="text-sm font-serif font-semibold tabular-nums" style={{ color: titleInk }}>
+                      {invoice.invoiceNumber || 'INV-001'}
+                    </span>
+                  </div>
+                )}
                 <div>
-                  <span
-                    className="block text-[11px] font-semibold uppercase tracking-wider"
-                    style={{ color: mutedInk }}
-                  >
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider" style={{ color: mutedInk }}>
                     Issue Date
                   </span>
-                  <span
-                    className="text-sm font-mono tabular-nums"
-                    style={{ color: titleInk }}
-                  >
+                  <span className="text-sm font-mono tabular-nums" style={{ color: titleInk }}>
                     {invoice.issueDate || '—'}
                   </span>
                 </div>
                 <div>
-                  <span
-                    className="block text-[11px] font-semibold uppercase tracking-wider"
-                    style={{ color: palette.primaryHex }}
-                  >
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider" style={{ color: palette.primaryHex }}>
                     Due Date
                   </span>
-                  <span
-                    className="text-sm font-mono tabular-nums font-semibold"
-                    style={{ color: titleInk }}
-                  >
+                  <span className="text-sm font-mono tabular-nums font-semibold" style={{ color: titleInk }}>
                     {invoice.dueDate || '—'}
                   </span>
                 </div>
@@ -1200,22 +2294,14 @@ export function InvoicePreview({
           {invoice.projectTitle.trim() && (
             <div
               onClick={() => !forExport && onJumpToStep?.(3)}
-              className={`px-4 py-3 rounded-xl border ${interactiveBoxClass}`}
-              style={{
-                backgroundColor: palette.softBgHex,
-                borderColor: palette.borderHex,
-              }}
+              className={`px-4 py-3 ${sharpCorners ? 'rounded-sm' : 'rounded-lg'} border ${interactiveBoxClass}`}
+              style={{ backgroundColor: palette.softBgHex, borderColor: palette.borderHex }}
             >
-              <span
-                className="block text-[10px] font-semibold uppercase tracking-wider"
-                style={{ color: palette.primaryHex }}
-              >
+              <span className="block text-[10px] font-semibold uppercase tracking-wider" style={{ color: palette.primaryHex }}>
                 Project / Campaign
               </span>
               <p
-                className={`mt-0.5 text-sm font-semibold ${
-                  isEditorial ? 'font-serif text-base' : ''
-                }`}
+                className={`mt-0.5 text-sm font-semibold ${isEditorial || isHeritage ? 'font-serif text-base' : ''}`}
                 style={{ color: titleInk }}
               >
                 {invoice.projectTitle}
@@ -1223,13 +2309,14 @@ export function InvoicePreview({
             </div>
           )}
 
-          {renderDeliverablesTable()}
+          {renderDeliverablesTable({
+            showIndex: isLedgerPro,
+            fullBorders: isLedgerPro,
+          })}
 
           {/* Bank Details + Totals */}
           <div
-            className={`invoice-no-break grid ${
-              forExport ? 'grid-cols-12' : 'grid-cols-1 md:grid-cols-12'
-            } gap-6 pt-2 items-start`}
+            className={`invoice-no-break grid ${forExport ? 'grid-cols-12' : 'grid-cols-1 md:grid-cols-12'} gap-6 pt-2 items-start`}
           >
             <div className={forExport ? 'col-span-7' : 'md:col-span-7'}>
               {renderBankCard(false)}
@@ -1241,7 +2328,7 @@ export function InvoicePreview({
         </div>
       </div>
 
-      {renderFooterNotes()}
+      {renderFooterNotes(isExecutive)}
     </article>
   );
 }

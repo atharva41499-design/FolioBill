@@ -1,6 +1,9 @@
 import {
   AlertTriangle,
   BookmarkPlus,
+  Check,
+  ChevronDown,
+  CreditCard,
   ExternalLink,
   MailCheck,
   Printer,
@@ -10,9 +13,15 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClientsDirectory } from './components/ClientsDirectory';
+import { DropdownMenu } from './components/DropdownMenu';
+import { FollowUpsHub } from './components/FollowUpsHub';
 import { GuidedInvoiceWizard } from './components/GuidedInvoiceWizard';
 import { IntegrationsModal } from './components/IntegrationsModal';
 import { InvoicePreview } from './components/InvoicePreview';
+import { OverviewDashboard } from './components/OverviewDashboard';
+import { PaymentManagerModal } from './components/PaymentManagerModal';
+import { ProfileVaultModal } from './components/ProfileVaultModal';
 import {
   SavedInvoicesPanel,
   type BatchDispatchChannel,
@@ -21,8 +30,9 @@ import {
 } from './components/SavedInvoicesPanel';
 import { SettledWelcomeScreen } from './components/SettledWelcomeScreen';
 import { SignInModal } from './components/SignInModal';
-import { TopBar } from './components/TopBar';
+import { TemplatesGallery } from './components/TemplatesGallery';
 import { WorkspaceConfirmDialog } from './components/WorkspaceConfirmDialog';
+import { WorkspaceShell } from './components/WorkspaceShell';
 import { useAuth } from './context/AuthContext';
 import {
   EMPTY_BANK_DETAILS,
@@ -38,6 +48,7 @@ import {
   emitAutomationWebhookEvent,
   fetchAutomationCapabilities,
   fetchScheduledAutomationJobs,
+  retryScheduledAutomationJob,
   sendAutomatedEmailPdf,
   sendAutomatedWhatsAppPdf,
   sendTestEmailViaApi,
@@ -48,12 +59,17 @@ import {
 import { configuredDatabaseId, firebaseProjectId } from './lib/firebase';
 import {
   deleteInvoiceFromFirestore,
+  deletePaymentFromFirestore,
+  deletePayoutProfileFromFirestore,
   loadAutomationConfigFromFirestore,
   loadDispatchLogsFromFirestore,
+  loadPayoutProfilesFromFirestore,
   loadUserSettings,
   recordDispatchLogInFirestore,
+  recordPaymentInFirestore,
   saveAutomationConfigToFirestore,
   saveInvoiceToFirestore,
+  savePayoutProfileToFirestore,
   saveUserSettings,
   subscribeUserInvoices,
   tagInvoiceStatusInFirestore,
@@ -64,25 +80,37 @@ import {
   sendGmailWithAttachment,
 } from './lib/googleWorkspace';
 import type {
+  AccentColorId,
   AutomationCapabilities,
   AutomationConfig,
   BankDetails,
+  CornerStyle,
+  CurrencyCode,
   DispatchChannel,
   DispatchLogEntry,
   InvoiceData,
+  InvoiceFontStyle,
   InvoiceStatus,
+  PaymentProvider,
+  PaymentRecord,
+  SavedPayoutProfile,
   ScheduledServerJobSummary,
   SenderProfile,
+  SheetDensity,
+  SurfaceTone,
+  TaxMode,
   TemplateId,
   ThemeMode,
   WizardStep,
   WorkspaceView,
 } from './types/invoice';
+import { CURATED_SWATCHES } from './utils/colorPalette';
 import {
   DEFAULT_AUTOMATION_CONFIG,
   blobToBase64,
   buildServerReminderSchedulePlans,
   computeDueReminderCandidates,
+  resolveFollowUpMessages,
 } from './utils/automation';
 import {
   buildEmailDispatchPayload,
@@ -105,12 +133,17 @@ import {
   copyInvoiceImageToClipboard,
 } from './utils/pdfExport';
 import {
+  getInvoicePaymentSummary,
+  sanitizePaymentLinkUrl,
+} from './utils/payments';
+import {
   clearScopedDraft,
   hasSeenWelcome,
   isSampleInvoiceId,
   loadDeviceSavedInvoicesForUser,
   loadGuestBankDetails,
   loadGuestCountryCode,
+  loadGuestPayoutProfiles,
   loadGuestSavedInvoices,
   loadGuestSenderProfile,
   loadGuestThemeMode,
@@ -128,6 +161,7 @@ import {
   saveGuestBankDetails,
   saveGuestCountryCode,
   saveGuestInvoicesList,
+  saveGuestPayoutProfiles,
   saveGuestSenderProfile,
   saveGuestThemeMode,
   saveScopedAutomationConfig,
@@ -191,8 +225,16 @@ function formatSyncWarning(err: unknown): string {
   return `Cloud sync hit a temporary issue${opContext}. Your invoices remain saved on this device.`;
 }
 
+function isDarkNativeTemplate(templateId: TemplateId): boolean {
+  return (
+    templateId === 'nocturne' ||
+    templateId === 'cyber-neon' ||
+    templateId === 'retro-arcade'
+  );
+}
+
 function getExportSurfaceBg(inv: InvoiceData): string {
-  const isDark = inv.surfaceTone === 'dark' || inv.templateId === 'nocturne';
+  const isDark = inv.surfaceTone === 'dark' || isDarkNativeTemplate(inv.templateId);
   return isDark ? '#0B1120' : '#ffffff';
 }
 
@@ -235,7 +277,7 @@ export default function App() {
   const [secondaryRenderInvoice, setSecondaryRenderInvoice] =
     useState<InvoiceData | null>(null);
 
-  const [view, setView] = useState<WorkspaceView>('builder');
+  const [view, setView] = useState<WorkspaceView>('overview');
   const [step, setStep] = useState<WizardStep>(1);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isWorkspaceBusy, setIsWorkspaceBusy] = useState(false);
@@ -255,6 +297,8 @@ export default function App() {
   const [welcomeAuthError, setWelcomeAuthError] = useState<string | null>(null);
   const [signInModalOpen, setSignInModalOpen] = useState(false);
   const [integrationsModalOpen, setIntegrationsModalOpen] = useState(false);
+  const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  const [savedPayoutProfiles, setSavedPayoutProfiles] = useState<SavedPayoutProfile[]>([]);
   const [isRefreshingCapabilities, setIsRefreshingCapabilities] = useState(false);
   const [confirmState, setConfirmState] =
     useState<WorkspaceConfirmState | null>(null);
@@ -275,6 +319,10 @@ export default function App() {
   >([]);
   const [batchProgress, setBatchProgress] =
     useState<BatchDispatchProgress | null>(null);
+  const [paymentModalInvoiceId, setPaymentModalInvoiceId] = useState<
+    string | null
+  >(null);
+  const [justSaved, setJustSaved] = useState(false);
 
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const secondaryExportSheetRef = useRef<HTMLDivElement | null>(null);
@@ -385,18 +433,27 @@ export default function App() {
       const guestCountry = loadGuestCountryCode();
       const guestTheme = loadGuestThemeMode();
       const guestDraft = loadScopedDraft({ kind: 'guest' });
+      const guestProfiles = loadGuestPayoutProfiles();
 
       unsyncedIdsRef.current = [];
       setUnsyncedIds([]);
       setSavedBank(guestBank);
       setSavedSender(guestSender);
+      setSavedPayoutProfiles(guestProfiles);
       setSavedInvoices(guestSaved);
       setDefaultCountryCode(guestCountry);
       setTheme(guestTheme);
       setAutomationConfig(loadScopedAutomationConfig({ kind: 'guest' }));
       setDispatchLogs(loadScopedDispatchLogs({ kind: 'guest' }));
       setScheduledServerJobs([]);
-      setInvoice(guestDraft || createBlankInvoice(guestBank, guestSender));
+      const defaultProfile = guestProfiles.find((p) => p.isDefault);
+      setInvoice(
+        guestDraft ||
+          createBlankInvoice(
+            defaultProfile?.bank || guestBank,
+            defaultProfile?.sender || guestSender
+          )
+      );
       setScopeHydrated(true);
       return;
     }
@@ -459,7 +516,7 @@ export default function App() {
     void (async () => {
       try {
         const idToken = await user.getIdToken();
-        const jobs = await fetchScheduledAutomationJobs(idToken);
+        const jobs = await fetchScheduledAutomationJobs(idToken).catch(() => []);
         if (!cancelled) {
           setScheduledServerJobs(jobs);
         }
@@ -470,13 +527,20 @@ export default function App() {
 
     void (async () => {
       try {
-        const [remoteSettings, remoteAutomation, remoteDispatches] =
+        const [remoteSettings, remoteAutomation, remoteDispatches, remoteProfiles] =
           await Promise.all([
             loadUserSettings(user.uid),
             loadAutomationConfigFromFirestore(user.uid).catch(() => null),
             loadDispatchLogsFromFirestore(user.uid).catch(() => null),
+            loadPayoutProfilesFromFirestore(user.uid).catch(() => []),
           ]);
         if (cancelled) return;
+
+        if (remoteProfiles.length > 0) {
+          setSavedPayoutProfiles(remoteProfiles);
+        } else {
+          setSavedPayoutProfiles(loadGuestPayoutProfiles());
+        }
 
         if (remoteAutomation) {
           setAutomationConfig(remoteAutomation);
@@ -595,6 +659,10 @@ export default function App() {
                   prev.filter((id) => !succeededIds.includes(id))
                 );
                 saveGuestInvoicesList([]);
+                if (!firstErr) {
+                  writeErrorActiveRef.current = false;
+                  setSyncWarning(null);
+                }
                 showToast(
                   `Synced ${succeededIds.length} device ${
                     succeededIds.length === 1 ? 'invoice' : 'invoices'
@@ -801,14 +869,114 @@ export default function App() {
     }
   };
 
+  const handleApplyPayoutProfile = (profile: SavedPayoutProfile) => {
+    setSavedBank(profile.bank);
+    setSavedSender(profile.sender);
+    setInvoice((prev) => ({
+      ...prev,
+      bank: { ...profile.bank },
+      sender: {
+        ...profile.sender,
+        logoDataUrl: profile.sender.logoDataUrl || prev.sender.logoDataUrl,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+    showToast(`Applied saved profile "${profile.label}".`);
+  };
+
+  const handleSavePayoutProfile = async (label: string, makeDefault: boolean) => {
+    const newProfile: SavedPayoutProfile = {
+      id: `prof_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: label.trim() || 'Saved Account',
+      isDefault: makeDefault || savedPayoutProfiles.length === 0,
+      bank: { ...invoice.bank },
+      sender: { ...invoice.sender },
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextProfiles = [
+      newProfile,
+      ...savedPayoutProfiles.map((p) =>
+        newProfile.isDefault ? { ...p, isDefault: false } : p
+      ),
+    ];
+    setSavedPayoutProfiles(nextProfiles);
+    saveGuestPayoutProfiles(nextProfiles);
+
+    if (newProfile.isDefault) {
+      setSavedBank(newProfile.bank);
+      setSavedSender(newProfile.sender);
+    }
+
+    if (isVerifiedUser && user) {
+      try {
+        await savePayoutProfileToFirestore(user.uid, newProfile);
+        if (newProfile.isDefault) {
+          await Promise.all(
+            savedPayoutProfiles
+              .filter((p) => p.isDefault)
+              .map((p) =>
+                savePayoutProfileToFirestore(user.uid, { ...p, isDefault: false })
+              )
+          );
+        }
+        showToast(`Saved "${newProfile.label}" to your cloud vault.`);
+      } catch (err) {
+        reportSyncError(err);
+      }
+    } else {
+      showToast(`Saved "${newProfile.label}" on this device.`);
+    }
+  };
+
+  const handleSetDefaultPayoutProfile = async (profileId: string) => {
+    const target = savedPayoutProfiles.find((p) => p.id === profileId);
+    if (!target) return;
+    const nextProfiles = savedPayoutProfiles.map((p) => ({
+      ...p,
+      isDefault: p.id === profileId,
+    }));
+    setSavedPayoutProfiles(nextProfiles);
+    saveGuestPayoutProfiles(nextProfiles);
+    setSavedBank(target.bank);
+    setSavedSender(target.sender);
+    if (isVerifiedUser && user) {
+      try {
+        await Promise.all(
+          nextProfiles.map((p) => savePayoutProfileToFirestore(user.uid, p))
+        );
+      } catch (err) {
+        reportSyncError(err);
+      }
+    }
+    showToast(`Set "${target.label}" as default for new invoices.`);
+  };
+
+  const handleDeletePayoutProfile = async (profileId: string) => {
+    const nextProfiles = savedPayoutProfiles.filter((p) => p.id !== profileId);
+    setSavedPayoutProfiles(nextProfiles);
+    saveGuestPayoutProfiles(nextProfiles);
+    if (isVerifiedUser && user) {
+      try {
+        await deletePayoutProfileFromFirestore(user.uid, profileId);
+      } catch (err) {
+        reportSyncError(err);
+      }
+    }
+    showToast('Removed saved profile from vault.');
+  };
+
   const handleCreateBlank = () => {
     clearScopedDraft(activeScope);
     const nextNumber = incrementInvoiceNumber(invoice.invoiceNumber);
-    const effectiveSender = savedSender.logoDataUrl
-      ? savedSender
-      : { ...savedSender, logoDataUrl: invoice.sender.logoDataUrl };
+    const defaultProfile = savedPayoutProfiles.find((p) => p.isDefault);
+    const effectiveBank = defaultProfile ? defaultProfile.bank : savedBank;
+    const baseSender = defaultProfile ? defaultProfile.sender : savedSender;
+    const effectiveSender = baseSender.logoDataUrl
+      ? baseSender
+      : { ...baseSender, logoDataUrl: invoice.sender.logoDataUrl };
     const blank = createBlankInvoice(
-      savedBank,
+      effectiveBank,
       effectiveSender,
       nextNumber,
       invoice.templateId,
@@ -819,7 +987,11 @@ export default function App() {
     setInvoice(blank);
     setView('builder');
     setStep(1);
-    showToast('Started a fresh blank invoice.');
+    showToast(
+      defaultProfile
+        ? `Started blank invoice with "${defaultProfile.label}".`
+        : 'Started a fresh blank invoice.'
+    );
   };
 
   const handleLoadCreatorSample = () => {
@@ -853,15 +1025,40 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     setInvoice(stamped);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 2200);
     void persistInvoiceRecord(stamped).then((outcome) => {
       if (outcome === 'synced') {
-        showToast(`Saved ${stamped.invoiceNumber || 'invoice'} to device & cloud.`);
+        showToast(`Saved ${stamped.invoiceNumber || 'invoice'} to Saved Invoices.`);
       } else if (outcome === 'device-only') {
         showToast(
           user && user.emailVerified
-            ? `Saved ${stamped.invoiceNumber || 'invoice'} on this device (cloud sync queued).`
-            : `Saved ${stamped.invoiceNumber || 'invoice'} on this device.`
+            ? `Saved ${stamped.invoiceNumber || 'invoice'} on this device (cloud sync pending).`
+            : `Saved ${stamped.invoiceNumber || 'invoice'} to Saved Invoices on this device.`
         );
+      }
+    });
+  };
+
+  const handleSaveAsNewCopy = () => {
+    const freshId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const copy: InvoiceData = {
+      ...invoice,
+      id: freshId,
+      status: invoice.status === 'paid' ? 'draft' : invoice.status,
+      paidAt: invoice.status === 'paid' ? '' : invoice.paidAt,
+      updatedAt: new Date().toISOString(),
+    };
+    setInvoice(copy);
+    writeErrorActiveRef.current = false;
+    setSyncWarning(null);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 2200);
+    void persistInvoiceRecord(copy).then((outcome) => {
+      if (outcome === 'synced') {
+        showToast(`Saved a fresh cloud copy of ${copy.invoiceNumber || 'invoice'}.`);
+      } else {
+        showToast(`Saved a fresh copy of ${copy.invoiceNumber || 'invoice'} on this device.`);
       }
     });
   };
@@ -983,6 +1180,83 @@ export default function App() {
     showToast(
       status === 'paid' ? 'Tagged invoice as Paid.' : `Marked as ${status}.`
     );
+  };
+
+  const handleBulkUpdateStatus = (ids: string[], status: InvoiceStatus) => {
+    for (const id of ids) {
+      handleUpdateSavedStatus(id, status);
+    }
+    showToast(
+      `Updated ${ids.length} ${ids.length === 1 ? 'invoice' : 'invoices'} to ${status}.`
+    );
+  };
+
+  const handleBulkDelete = (ids: string[]) => {
+    for (const id of ids) {
+      handleDeleteSaved(id);
+    }
+    showToast(
+      `Deleted ${ids.length} ${ids.length === 1 ? 'invoice' : 'invoices'}.`
+    );
+  };
+
+  const handleNewInvoiceForClient = (
+    client: InvoiceData['client'],
+    currency: CurrencyCode
+  ) => {
+    clearScopedDraft(activeScope);
+    const nextNumber = incrementInvoiceNumber(invoice.invoiceNumber);
+    const effectiveSender = savedSender.logoDataUrl
+      ? savedSender
+      : { ...savedSender, logoDataUrl: invoice.sender.logoDataUrl };
+    const blank = createBlankInvoice(
+      savedBank,
+      effectiveSender,
+      nextNumber,
+      invoice.templateId,
+      invoice.accentColor,
+      invoice.customAccentHex,
+      invoice.surfaceTone
+    );
+    setInvoice({
+      ...blank,
+      client: { ...client },
+      currency,
+    });
+    setView('builder');
+    setStep(3);
+    showToast(`Prefilled new invoice for ${client.company || client.name}.`);
+  };
+
+  const handleApplyTemplateFromGallery = (params: {
+    templateId: TemplateId;
+    accentColor?: AccentColorId;
+    customAccentHex?: string;
+    surfaceTone?: SurfaceTone;
+    goToBuilder?: boolean;
+  }) => {
+    setInvoice((prev) => ({
+      ...prev,
+      templateId: params.templateId,
+      accentColor: params.accentColor ?? prev.accentColor,
+      customAccentHex: params.customAccentHex ?? prev.customAccentHex,
+      surfaceTone:
+        params.surfaceTone ??
+        (isDarkNativeTemplate(params.templateId) || params.templateId === 'acid-zine'
+          ? 'dark'
+          : isDarkNativeTemplate(prev.templateId) || prev.templateId === 'acid-zine'
+          ? 'light'
+          : prev.surfaceTone),
+      updatedAt: new Date().toISOString(),
+    }));
+    if (params.goToBuilder) {
+      setView('builder');
+      setStep(4);
+      const tplName =
+        TEMPLATE_OPTIONS.find((t) => t.id === params.templateId)?.name ||
+        params.templateId;
+      showToast(`Applied ${tplName} template.`);
+    }
   };
 
   const autoSaveExportedInvoice = useCallback(
@@ -1138,6 +1412,98 @@ export default function App() {
       }
     },
     [activeScope, isVerifiedUser, reportSyncError, user]
+  );
+
+  const uniqueClientCount = useMemo(() => {
+    const keys = new Set<string>();
+    for (const inv of savedInvoices) {
+      const label = (inv.client.company || inv.client.name || '').trim().toLowerCase();
+      if (!label) continue;
+      keys.add(`${label}|${(inv.client.email || '').trim().toLowerCase()}`);
+    }
+    return keys.size;
+  }, [savedInvoices]);
+
+  const templatesByCategory = useMemo(() => {
+    const groups = new Map<string, typeof TEMPLATE_OPTIONS>();
+    for (const tpl of TEMPLATE_OPTIONS) {
+      const list = groups.get(tpl.category) || [];
+      list.push(tpl);
+      groups.set(tpl.category, list);
+    }
+    return Array.from(groups.entries());
+  }, []);
+
+  const handleSaveBasicMessagingSetup = useCallback(
+    (payload: {
+      senderName: string;
+      senderEmail: string;
+      senderPhone: string;
+      defaultCountryCode: string;
+      toneNote: string;
+      enableScheduledReminders: boolean;
+      remindBeforeDueDays: number;
+      remindOnDueDate: boolean;
+      remind3DaysOverdue: boolean;
+      remind7DaysOverdue: boolean;
+      remind14DaysOverdue: boolean;
+    }) => {
+      const nextSender: SenderProfile = {
+        ...savedSender,
+        businessName: payload.senderName.trim() || savedSender.businessName,
+        email: payload.senderEmail.trim(),
+        phone: payload.senderPhone.trim(),
+      };
+      setSavedSender(nextSender);
+      setDefaultCountryCode(payload.defaultCountryCode);
+
+      setInvoice((prev) => ({
+        ...prev,
+        sender: {
+          ...prev.sender,
+          businessName: prev.sender.businessName || nextSender.businessName,
+          email: nextSender.email || prev.sender.email,
+          phone: nextSender.phone || prev.sender.phone,
+        },
+        updatedAt: new Date().toISOString(),
+      }));
+
+      const nextAutomation: AutomationConfig = {
+        ...automationConfig,
+        enableScheduledReminders: payload.enableScheduledReminders,
+        remindBeforeDueDays: payload.remindBeforeDueDays,
+        remindOnDueDate: payload.remindOnDueDate,
+        remind3DaysOverdue: payload.remind3DaysOverdue,
+        remind7DaysOverdue: payload.remind7DaysOverdue,
+        remind14DaysOverdue: payload.remind14DaysOverdue,
+        customFollowUpNote: payload.toneNote,
+      };
+      handleUpdateAutomationConfig(nextAutomation);
+
+      if (isVerifiedUser && user) {
+        void saveUserSettings(user.uid, {
+          defaultCountryCode: payload.defaultCountryCode,
+          themePreference: theme,
+          bank: savedBank,
+          sender: nextSender,
+        }).catch((err) => reportSyncError(err));
+      } else {
+        saveGuestSenderProfile(nextSender);
+        saveGuestCountryCode(payload.defaultCountryCode);
+      }
+
+      showToast('Email & WhatsApp preferences saved.');
+    },
+    [
+      automationConfig,
+      handleUpdateAutomationConfig,
+      isVerifiedUser,
+      reportSyncError,
+      savedBank,
+      savedSender,
+      theme,
+      user,
+    ]
   );
 
   const recordDispatchOutcome = useCallback(
@@ -1926,6 +2292,99 @@ export default function App() {
     }
   };
 
+  const handleRetryScheduledJob = async (jobId: string) => {
+    if (!user || !user.emailVerified) {
+      setSignInModalOpen(true);
+      showToast('Sign in with a verified email to retry scheduled jobs.');
+      return;
+    }
+    try {
+      const idToken = await user.getIdToken();
+      const res = await retryScheduledAutomationJob(idToken, jobId);
+      setScheduledServerJobs(res.jobs);
+      showToast(
+        res.runResult.sent > 0
+          ? 'Retried job and delivered successfully.'
+          : 'Queued job for retry.'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not retry scheduled job.'
+      );
+    }
+  };
+
+  const handleScheduleSingleFollowUp = async (
+    targetInv: InvoiceData,
+    channel: 'email-api' | 'whatsapp-api',
+    sendAtIso: string
+  ) => {
+    if (!user || !user.emailVerified) {
+      setSignInModalOpen(true);
+      showToast('Sign in with a verified email to schedule automated reminders.');
+      return;
+    }
+    const resolved = resolveFollowUpMessages(
+      targetInv,
+      automationConfig,
+      defaultCountryCode
+    );
+    const recipient =
+      channel === 'email-api'
+        ? resolved.recipientEmail
+        : resolved.recipientPhone?.e164Digits;
+    if (!recipient) {
+      showToast(
+        channel === 'email-api'
+          ? 'Add a valid client email before scheduling.'
+          : 'Add a valid client WhatsApp number before scheduling.'
+      );
+      return;
+    }
+    let cleanup: () => void = () => {};
+    try {
+      const prepared = await prepareExportElement(targetInv);
+      cleanup = prepared.cleanup;
+      const { blob, filename } = await buildInvoicePdfBlob(
+        prepared.element,
+        targetInv.invoiceNumber || 'Invoice',
+        { backgroundColor: prepared.bgHex }
+      );
+      const pdfBase64 = await blobToBase64(blob);
+      const idToken = await user.getIdToken();
+      const res = await syncScheduledAutomationJobs(idToken, [
+        {
+          invoiceId: targetInv.id,
+          invoiceNumber: targetInv.invoiceNumber,
+          clientLabel:
+            targetInv.client.company.trim() ||
+            targetInv.client.name.trim() ||
+            'Client',
+          channel,
+          recipient,
+          subject: resolved.subject,
+          body: channel === 'email-api' ? resolved.emailBody : resolved.whatsappBody,
+          pdfFilename: filename,
+          pdfBase64,
+          triggerKey: 'custom-scheduled',
+          sendAtIso,
+        },
+      ]);
+      setScheduledServerJobs(res.jobs);
+      showToast(
+        `Scheduled ${channel === 'email-api' ? 'email' : 'WhatsApp'} reminder for ${sendAtIso
+          .slice(0, 16)
+          .replace('T', ' ')}.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not schedule reminder.'
+      );
+    } finally {
+      cleanup();
+    }
+  };
+
   const handleShareAttachmentToChannel = async (
     params: {
       title: string;
@@ -2006,6 +2465,15 @@ export default function App() {
     channel: ReminderAttachmentChannel,
     customNote: string
   ) => {
+    const effectiveConfig: AutomationConfig =
+      customNote !== automationConfig.customFollowUpNote
+        ? { ...automationConfig, customFollowUpNote: customNote }
+        : automationConfig;
+    const resolved = resolveFollowUpMessages(
+      targetInv,
+      effectiveConfig,
+      defaultCountryCode
+    );
     const payloads = buildOpenInvoiceReminderPayloads(
       targetInv,
       defaultCountryCode,
@@ -2014,9 +2482,9 @@ export default function App() {
     if (channel === 'gmail-pdf') {
       await handleSendGmailWithAttachment(
         {
-          to: payloads.recipientEmail || '',
-          subject: payloads.subject,
-          body: payloads.reminderText,
+          to: resolved.recipientEmail || '',
+          subject: resolved.subject,
+          body: resolved.emailBody,
         },
         targetInv
       );
@@ -2025,9 +2493,9 @@ export default function App() {
     if (channel === 'email-api-pdf') {
       await handleAutoSendEmailApi(
         {
-          to: payloads.recipientEmail || '',
-          subject: payloads.subject,
-          body: payloads.reminderText,
+          to: resolved.recipientEmail || '',
+          subject: resolved.subject,
+          body: resolved.emailBody,
         },
         targetInv
       );
@@ -2036,8 +2504,8 @@ export default function App() {
     if (channel === 'whatsapp-api-pdf') {
       await handleAutoSendWhatsAppApi(
         {
-          toDigits: payloads.recipientPhone?.e164Digits || '',
-          caption: payloads.reminderText,
+          toDigits: resolved.recipientPhone?.e164Digits || '',
+          caption: resolved.whatsappBody,
         },
         targetInv
       );
@@ -2046,8 +2514,8 @@ export default function App() {
     if (channel === 'share-pdf') {
       await handleShareAttachmentToChannel(
         {
-          title: payloads.subject,
-          text: payloads.reminderText,
+          title: resolved.subject,
+          text: resolved.emailBody,
           fallbackHref: payloads.emailHref,
           channelLabel: 'Email App',
           format: 'pdf',
@@ -2058,9 +2526,9 @@ export default function App() {
     }
     await handleShareAttachmentToChannel(
       {
-        title: payloads.subject,
-        text: payloads.reminderText,
-        fallbackHref: payloads.whatsappHref,
+        title: resolved.subject,
+        text: resolved.whatsappBody,
+        fallbackHref: resolved.whatsappHref,
         channelLabel: 'WhatsApp',
         format: 'pdf',
       },
@@ -2203,7 +2671,7 @@ export default function App() {
     try {
       const caps = await fetchAutomationCapabilities();
       setAutomationCapabilities(caps);
-      showToast('Refreshed channel connection status.');
+      showToast('Refreshed messaging connection status.');
     } finally {
       setIsRefreshingCapabilities(false);
     }
@@ -2246,6 +2714,206 @@ export default function App() {
     showToast(`Webhook verified (HTTP ${res.statusCode}).`);
     return res;
   };
+
+  const paymentModalInvoice = useMemo(() => {
+    if (!paymentModalInvoiceId) return null;
+    return (
+      savedInvoices.find((inv) => inv.id === paymentModalInvoiceId) ||
+      (invoice.id === paymentModalInvoiceId ? invoice : null)
+    );
+  }, [paymentModalInvoiceId, savedInvoices, invoice]);
+
+  const handleUpdatePaymentLink = useCallback(
+    (invoiceId: string, rawLink: string) => {
+      const cleanLink = sanitizePaymentLinkUrl(rawLink);
+      const nowIso = new Date().toISOString();
+      let updatedRecord: InvoiceData | undefined;
+
+      setSavedInvoices((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== invoiceId) return item;
+          updatedRecord = {
+            ...item,
+            paymentLink: cleanLink,
+            updatedAt: nowIso,
+          };
+          return updatedRecord;
+        });
+        if (updatedRecord) {
+          if (user) {
+            saveDeviceSavedInvoicesForUser(user.uid, next);
+          } else {
+            saveGuestInvoicesList(next);
+          }
+        }
+        return next;
+      });
+
+      if (invoice.id === invoiceId) {
+        setInvoice((prev) => ({
+          ...prev,
+          paymentLink: cleanLink,
+          updatedAt: nowIso,
+        }));
+      }
+
+      if (updatedRecord && isVerifiedUser && user) {
+        void persistInvoiceRecord(updatedRecord);
+      }
+
+      showToast(
+        cleanLink ? 'Saved payment link to invoice.' : 'Removed payment link.'
+      );
+    },
+    [invoice.id, isVerifiedUser, persistInvoiceRecord, showToast, user]
+  );
+
+  const handleRecordPayment = useCallback(
+    async (
+      invoiceId: string,
+      input: {
+        amount: number;
+        method: PaymentProvider;
+        paidAtDate: string;
+        reference: string;
+        note: string;
+        markPaidIfSettled: boolean;
+      }
+    ) => {
+      const existingTarget =
+        savedInvoices.find((item) => item.id === invoiceId) ||
+        (invoice.id === invoiceId ? invoice : null);
+      if (!existingTarget) return;
+
+      const nowIso = new Date().toISOString();
+      const paymentRecord: PaymentRecord = {
+        id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        invoiceId,
+        amount: Math.round((input.amount + Number.EPSILON) * 100) / 100,
+        currency: existingTarget.currency,
+        method: input.method,
+        paidAtDate: input.paidAtDate || nowIso.slice(0, 10),
+        reference: input.reference.trim().slice(0, 120),
+        note: input.note.trim().slice(0, 300),
+        source: 'manual',
+        createdAtIso: nowIso,
+      };
+
+      const nextPayments = [paymentRecord, ...(existingTarget.payments || [])];
+      const previewNext: InvoiceData = {
+        ...existingTarget,
+        payments: nextPayments,
+        updatedAt: nowIso,
+      };
+      const summary = getInvoicePaymentSummary(previewNext);
+      const shouldMarkPaid =
+        input.markPaidIfSettled &&
+        summary.isFullyPaidByRecords &&
+        existingTarget.status !== 'paid';
+
+      const stampedTarget: InvoiceData = {
+        ...previewNext,
+        status: shouldMarkPaid ? 'paid' : existingTarget.status,
+        paidAt: shouldMarkPaid ? nowIso : existingTarget.paidAt,
+      };
+
+      setSavedInvoices((prev) => {
+        const exists = prev.some((item) => item.id === invoiceId);
+        const next = exists
+          ? prev.map((item) => (item.id === invoiceId ? stampedTarget : item))
+          : [stampedTarget, ...prev];
+        if (user) {
+          saveDeviceSavedInvoicesForUser(user.uid, next);
+        } else {
+          saveGuestInvoicesList(next);
+        }
+        return next;
+      });
+
+      if (invoice.id === invoiceId) {
+        setInvoice(stampedTarget);
+      }
+
+      if (isVerifiedUser && user) {
+        const needsParentCreate =
+          !savedInvoices.some((item) => item.id === invoiceId) ||
+          unsyncedIdsRef.current.includes(invoiceId);
+        if (needsParentCreate) {
+          await persistInvoiceRecord(stampedTarget);
+        }
+        try {
+          await recordPaymentInFirestore(user.uid, paymentRecord);
+          if (shouldMarkPaid) {
+            await tagInvoiceStatusInFirestore(user.uid, invoiceId, 'paid');
+            void user.getIdToken().then(async (idToken) => {
+              await clearScheduledJobsForInvoice(idToken, invoiceId);
+              const refreshed = await fetchScheduledAutomationJobs(idToken).catch(
+                () => null
+              );
+              if (refreshed) setScheduledServerJobs(refreshed);
+            });
+          }
+        } catch (err) {
+          reportSyncError(err);
+        }
+      }
+
+      showToast(
+        shouldMarkPaid
+          ? 'Payment recorded — invoice marked Paid.'
+          : 'Payment recorded on invoice.'
+      );
+    },
+    [
+      invoice,
+      isVerifiedUser,
+      persistInvoiceRecord,
+      reportSyncError,
+      savedInvoices,
+      showToast,
+      user,
+    ]
+  );
+
+  const handleDeletePayment = useCallback(
+    async (invoiceId: string, paymentId: string) => {
+      const nowIso = new Date().toISOString();
+      setSavedInvoices((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== invoiceId) return item;
+          return {
+            ...item,
+            payments: (item.payments || []).filter((p) => p.id !== paymentId),
+            updatedAt: nowIso,
+          };
+        });
+        if (user) {
+          saveDeviceSavedInvoicesForUser(user.uid, next);
+        } else {
+          saveGuestInvoicesList(next);
+        }
+        return next;
+      });
+
+      if (invoice.id === invoiceId) {
+        setInvoice((prev) => ({
+          ...prev,
+          payments: (prev.payments || []).filter((p) => p.id !== paymentId),
+          updatedAt: nowIso,
+        }));
+      }
+
+      if (isVerifiedUser && user) {
+        try {
+          await deletePaymentFromFirestore(user.uid, invoiceId, paymentId);
+        } catch (err) {
+          reportSyncError(err);
+        }
+      }
+      showToast('Removed payment entry.');
+    },
+    [invoice.id, isVerifiedUser, reportSyncError, showToast, user]
+  );
 
   const handleContinueAsGuest = () => {
     markWelcomeSeen();
@@ -2322,7 +2990,7 @@ export default function App() {
     unsyncedIdsRef.current = [];
     setUnsyncedIds([]);
     setInvoice(createBlankInvoice());
-    setView('builder');
+    setView('overview');
     setStep(1);
     setIsReturningVisitor(true);
     pendingSavesRef.current.clear();
@@ -2362,43 +3030,58 @@ export default function App() {
     );
   }
 
+  const activeSwatchHex =
+    invoice.accentColor === 'custom' && invoice.customAccentHex
+      ? invoice.customAccentHex
+      : CURATED_SWATCHES.find((s) => s.accentId === invoice.accentColor)?.hex || '#0F3D34';
+
+  const activeSwatchLabel =
+    invoice.accentColor === 'custom'
+      ? invoice.customAccentHex || 'Custom'
+      : CURATED_SWATCHES.find((s) => s.accentId === invoice.accentColor)?.label || 'Brand Color';
+
+  const messagingConnected = Boolean(
+    savedSender.email.trim() ||
+      savedSender.phone.trim() ||
+      automationCapabilities.emailApiConfigured ||
+      automationCapabilities.whatsappCloudConfigured
+  );
+
   return (
-    <div
-      id="top"
-      className="min-h-screen bg-[#F6F7F9] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors"
-    >
-      <TopBar
+    <div className="min-h-screen bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1]">
+      <WorkspaceShell
         view={view}
-        savedCount={savedInvoices.length}
-        isExportingPdf={isExportingPdf}
-        theme={theme}
         user={user}
+        theme={theme}
+        savedCount={savedInvoices.length}
+        clientCount={uniqueClientCount}
+        dueCount={dueCandidates.length}
+        vaultCount={savedPayoutProfiles.length}
+        isExportingPdf={isExportingPdf}
+        justSaved={justSaved}
         isSigningIn={isSigningIn}
-        hasAnyProApiConnected={Boolean(
-          automationCapabilities.whatsappCloudConfigured ||
-            automationCapabilities.emailApiConfigured ||
-            automationCapabilities.webhookConfigured
-        )}
-        onToggleTheme={handleToggleTheme}
-        onSignIn={handleOpenSignInModal}
-        onSignOut={() => void handleSignOutToWelcome()}
+        messagingConnected={messagingConnected}
         onSelectView={setView}
-        onOpenIntegrations={() => setIntegrationsModalOpen(true)}
-        onNewBlank={handleCreateBlank}
+        onCreateBlank={handleCreateBlank}
         onLoadCreatorSample={handleLoadCreatorSample}
         onLoadBusinessSample={handleLoadBusinessSample}
+        onSaveInvoice={handleSaveToHistory}
         onDownloadPdf={() => void handleSavePdfToDevice(invoice)}
-      />
-
-      {/* Main Split Studio */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-7">
+        onPrintPdf={handlePrintPdf}
+        onSharePdf={() => void handleSharePdfFile()}
+        onOpenVault={() => setVaultModalOpen(true)}
+        onOpenMessagingSetup={() => setIntegrationsModalOpen(true)}
+        onToggleTheme={handleToggleTheme}
+        onOpenSignIn={handleOpenSignInModal}
+        onSignOut={() => void handleSignOutToWelcome()}
+      >
         {user && !user.emailVerified && (
           <div
             role="status"
-            className="no-print mb-5 px-4 py-3 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/30 text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-3 text-xs"
+            className="no-print mb-5 px-4 py-3 rounded-md border border-[#0F3D34]/20 dark:border-[#34D399]/25 bg-[#E5ECE8]/70 dark:bg-[#111B18] text-[#0F3D34] dark:text-[#E5EBE7] flex flex-wrap items-center justify-between gap-3 text-xs"
           >
             <div className="flex items-center gap-2.5">
-              <MailCheck className="w-4 h-4 shrink-0 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+              <MailCheck className="w-4 h-4 shrink-0 text-[#0F3D34] dark:text-[#34D399]" aria-hidden="true" />
               <span>
                 Verify your email ({user.email}) to sync across devices. Your invoices are safely saving to this device in the meantime.
               </span>
@@ -2411,7 +3094,7 @@ export default function App() {
                     if (sent) showToast('Verification email sent!');
                   })
                 }
-                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-100 dark:hover:bg-blue-900/40 cursor-pointer"
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-[#0F3D34]/25 dark:border-[#2B4038] bg-white dark:bg-[#182621] hover:bg-[#EBE7DC] dark:hover:bg-[#20302A] cursor-pointer"
               >
                 Resend Email
               </button>
@@ -2426,7 +3109,7 @@ export default function App() {
                     }
                   })
                 }
-                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
+                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" aria-hidden="true" />
                 I Verified — Refresh
@@ -2445,6 +3128,15 @@ export default function App() {
               <span>{syncWarning}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {syncWarning.toLowerCase().includes('permissions') && (
+                <button
+                  type="button"
+                  onClick={handleSaveAsNewCopy}
+                  className="min-h-[28px] px-2.5 py-1 font-semibold rounded-md bg-[#0F3D34] text-[#F7F5EF] dark:bg-[#34D399] dark:text-[#06130F] cursor-pointer"
+                >
+                  Save as New Copy
+                </button>
+              )}
               {syncWarning.toLowerCase().includes('permissions') && firebaseProjectId && (
                 <a
                   href={`https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${encodeURIComponent(configuredDatabaseId)}/rules`}
@@ -2514,10 +3206,10 @@ export default function App() {
           <div
             role="region"
             aria-label="Automated reminders due"
-            className="no-print mb-5 px-4 py-3 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/30 text-blue-950 dark:text-blue-100 flex flex-wrap items-center justify-between gap-3 text-xs"
+            className="no-print mb-5 px-4 py-3 rounded-md border border-[#B48232]/35 dark:border-[#D8A857]/35 bg-[#FBF7EE] dark:bg-[#171E1A] text-[#141917] dark:text-[#F2F4F1] flex flex-wrap items-center justify-between gap-3 text-xs"
           >
             <div className="flex items-center gap-2.5">
-              <Zap className="w-4 h-4 shrink-0 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+              <Zap className="w-4 h-4 shrink-0 text-[#B48232] dark:text-[#D8A857]" aria-hidden="true" />
               <span>
                 <strong>
                   {dueCandidates.length}{' '}
@@ -2550,15 +3242,15 @@ export default function App() {
                     triggerMap
                   );
                 }}
-                className="min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 font-semibold rounded-md bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                className="min-h-[30px] inline-flex items-center gap-1.5 px-3 py-1 font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-50 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 Auto-Send Due ({dueCandidates.length})
               </button>
               <button
                 type="button"
-                onClick={() => setView('saved')}
-                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-100 dark:hover:bg-blue-900/40 cursor-pointer"
+                onClick={() => setView('followups')}
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
               >
                 Review Queue
               </button>
@@ -2566,41 +3258,361 @@ export default function App() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-          {/* Left Pane: Guided 4-Step Wizard or Saved Invoices */}
-          <div className="no-print lg:col-span-5">
-            {view === 'builder' ? (
-              <GuidedInvoiceWizard
-                step={step}
-                onSelectStep={setStep}
+        <div key={view} className="view-enter">
+          {view === 'overview' && (
+            <OverviewDashboard
+              userName={user?.displayName || null}
+              invoices={savedInvoices}
+              dueCandidates={dueCandidates}
+              savedPayoutProfiles={savedPayoutProfiles}
+              messagingConfigured={messagingConnected}
+              onSelectView={setView}
+              onCreateBlank={handleCreateBlank}
+              onLoadInvoice={handleLoadSavedInvoice}
+              onOpenVault={() => setVaultModalOpen(true)}
+              onOpenMessagingSetup={() => setIntegrationsModalOpen(true)}
+            />
+          )}
+
+          {view === 'builder' && (
+            <div className="space-y-5">
+              {/* Studio Options Toolbar with Real Dropdowns */}
+              <div className="no-print bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Grouped Template Dropdown */}
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="studio-template-select" className="text-[11px] font-medium text-[#5C6761] dark:text-[#9CA9A3] hidden sm:inline">
+                      Layout
+                    </label>
+                    <select
+                      id="studio-template-select"
+                      value={invoice.templateId}
+                      onChange={(e) => {
+                        const tpl = e.target.value as TemplateId;
+                        setInvoice((prev) => ({
+                          ...prev,
+                          templateId: tpl,
+                          surfaceTone:
+                            isDarkNativeTemplate(tpl) || tpl === 'acid-zine'
+                              ? 'dark'
+                              : isDarkNativeTemplate(prev.templateId) ||
+                                prev.templateId === 'acid-zine'
+                              ? 'light'
+                              : prev.surfaceTone,
+                          updatedAt: new Date().toISOString(),
+                        }));
+                      }}
+                      className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                    >
+                      {templatesByCategory.map(([category, items]) => (
+                        <optgroup key={category} label={category}>
+                          {items.map((tpl) => (
+                            <option key={tpl.id} value={tpl.id}>
+                              {tpl.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Color Swatch Dropdown */}
+                  <DropdownMenu
+                    ariaLabel="Select invoice accent color"
+                    align="left"
+                    widthClass="w-52"
+                    triggerClassName="min-h-[34px] inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] cursor-pointer whitespace-nowrap"
+                    trigger={
+                      <>
+                        <span
+                          className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                          style={{ backgroundColor: activeSwatchHex }}
+                          aria-hidden="true"
+                        />
+                        <span className="max-w-[96px] truncate hidden md:inline">{activeSwatchLabel}</span>
+                        <ChevronDown className="w-3 h-3 opacity-60" aria-hidden="true" />
+                      </>
+                    }
+                    options={CURATED_SWATCHES.map((swatch) => ({
+                      id: `${swatch.accentId}-${swatch.hex}`,
+                      label: swatch.label,
+                      active:
+                        swatch.accentId === 'custom'
+                          ? invoice.accentColor === 'custom' &&
+                            (invoice.customAccentHex || '').toUpperCase() === swatch.hex.toUpperCase()
+                          : invoice.accentColor === swatch.accentId,
+                      icon: (
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0 block"
+                          style={{ backgroundColor: swatch.hex }}
+                        />
+                      ),
+                      onSelect: () =>
+                        setInvoice((prev) => ({
+                          ...prev,
+                          accentColor: swatch.accentId,
+                          customAccentHex: swatch.hex,
+                          updatedAt: new Date().toISOString(),
+                        })),
+                    }))}
+                  />
+
+                  {/* Currency Dropdown */}
+                  <label htmlFor="studio-currency-select" className="sr-only">
+                    Currency
+                  </label>
+                  <select
+                    id="studio-currency-select"
+                    value={invoice.currency}
+                    onChange={(e) =>
+                      setInvoice((prev) => ({
+                        ...prev,
+                        currency: e.target.value as CurrencyCode,
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-mono font-semibold bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                  >
+                    {(['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD'] as CurrencyCode[]).map(
+                      (cur) => (
+                        <option key={cur} value={cur}>
+                          {cur}
+                        </option>
+                      )
+                    )}
+                  </select>
+
+                  {/* Tax Mode Dropdown */}
+                  <label htmlFor="studio-tax-select" className="sr-only">
+                    Tax mode
+                  </label>
+                  <select
+                    id="studio-tax-select"
+                    value={invoice.taxMode}
+                    onChange={(e) =>
+                      setInvoice((prev) => ({
+                        ...prev,
+                        taxMode: e.target.value as TaxMode,
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                  >
+                    <option value="simple">Simple Tax</option>
+                    <option value="gst">India GST</option>
+                  </select>
+
+                  {/* Font Style Dropdown */}
+                  <label htmlFor="studio-font-select" className="sr-only">
+                    Font style
+                  </label>
+                  <select
+                    id="studio-font-select"
+                    value={invoice.fontStyle || 'sans'}
+                    onChange={(e) =>
+                      setInvoice((prev) => ({
+                        ...prev,
+                        fontStyle: e.target.value as InvoiceFontStyle,
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="min-h-[34px] px-2 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                  >
+                    <option value="sans">Sans</option>
+                    <option value="serif">Serif</option>
+                    <option value="mono">Mono</option>
+                  </select>
+
+                  {/* Density Dropdown */}
+                  <label htmlFor="studio-density-select" className="sr-only">
+                    Spacing density
+                  </label>
+                  <select
+                    id="studio-density-select"
+                    value={invoice.sheetDensity || 'balanced'}
+                    onChange={(e) =>
+                      setInvoice((prev) => ({
+                        ...prev,
+                        sheetDensity: e.target.value as SheetDensity,
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="min-h-[34px] px-2 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                  >
+                    <option value="airy">Airy</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="compact">Compact</option>
+                  </select>
+
+                  {/* Corners Toggle */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInvoice((prev) => ({
+                        ...prev,
+                        cornerStyle: prev.cornerStyle === 'sharp' ? 'rounded' : 'sharp',
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] cursor-pointer whitespace-nowrap"
+                  >
+                    {invoice.cornerStyle === 'sharp' ? 'Sharp' : 'Rounded'}
+                  </button>
+
+                  {/* Paper Tone Toggle */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInvoice((prev) => ({
+                        ...prev,
+                        surfaceTone: prev.surfaceTone === 'dark' ? 'light' : 'dark',
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] cursor-pointer whitespace-nowrap"
+                  >
+                    Paper: {invoice.surfaceTone === 'dark' ? 'Dark' : 'Light'}
+                  </button>
+                </div>
+
+                {/* Quick Actions — Save Invoice Highlighted */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveToHistory}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1 text-xs font-semibold text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {justSaved ? (
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {justSaved ? 'Saved' : 'Save Invoice'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setView('templates')}
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-[#B48232] dark:text-[#D8A857] border border-[#DDD9CC] dark:border-[#2B4038] bg-[#FBF7EE] dark:bg-[#171E1A] hover:bg-[#F3E9D2] dark:hover:bg-[#202922] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    All {TEMPLATE_OPTIONS.length}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalInvoiceId(invoice.id)}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                    Payments
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handlePrintPdf}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    Print
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+                {/* Left Pane: Guided 4-Step Wizard */}
+                <div className="no-print lg:col-span-5">
+                  <GuidedInvoiceWizard
+                    step={step}
+                    onSelectStep={setStep}
+                    invoice={invoice}
+                    onChangeInvoice={setInvoice}
+                    onSaveBankDefaults={handleSaveBankAndSenderDefaults}
+                    onSaveInvoiceToHistory={handleSaveToHistory}
+                    onDownloadPdf={() => handleSavePdfToDevice(invoice)}
+                    onSendGmailWithAttachment={(payload) =>
+                      handleSendGmailWithAttachment(payload, invoice)
+                    }
+                    onShareAttachmentToChannel={(params) =>
+                      handleShareAttachmentToChannel(params, invoice)
+                    }
+                    onSharePdfFile={handleSharePdfFile}
+                    onPrintPdf={handlePrintPdf}
+                    isExportingPdf={isExportingPdf}
+                    defaultCountryCode={defaultCountryCode}
+                    onChangeDefaultCountryCode={handleCountryCodeChange}
+                    automationCapabilities={automationCapabilities}
+                    automationConfig={automationConfig}
+                    onUpdateAutomationConfig={handleUpdateAutomationConfig}
+                    onAutoSendEmailApi={(payload) =>
+                      handleAutoSendEmailApi(payload, invoice)
+                    }
+                    onAutoSendWhatsAppApi={(payload) =>
+                      handleAutoSendWhatsAppApi(payload, invoice)
+                    }
+                    onOpenIntegrations={() => setIntegrationsModalOpen(true)}
+                    onOpenTemplatesGallery={() => setView('templates')}
+                    onOpenFollowUps={() => setView('followups')}
+                    onOpenPayments={() => setPaymentModalInvoiceId(invoice.id)}
+                    savedPayoutProfiles={savedPayoutProfiles}
+                    onApplyPayoutProfile={handleApplyPayoutProfile}
+                    onOpenVault={() => setVaultModalOpen(true)}
+                  />
+                </div>
+
+                {/* Right Pane: Dynamic Live Invoice Preview */}
+                <div className="print-only-container lg:col-span-7 space-y-2.5 lg:sticky lg:top-20">
+                  <div className="no-print flex items-center justify-between px-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+                    <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
+                      Live A4 Preview
+                    </span>
+                    <span>Click any section on the sheet to edit</span>
+                  </div>
+
+                  <InvoicePreview
+                    invoice={invoice}
+                    onJumpToStep={(targetStep) => {
+                      setView('builder');
+                      setStep(targetStep);
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {view === 'templates' && (
+            <div className="no-print">
+              <TemplatesGallery
                 invoice={invoice}
-                onChangeInvoice={setInvoice}
-                onSaveBankDefaults={handleSaveBankAndSenderDefaults}
-                onSaveInvoiceToHistory={handleSaveToHistory}
-                onDownloadPdf={() => handleSavePdfToDevice(invoice)}
-                onSendGmailWithAttachment={(payload) =>
-                  handleSendGmailWithAttachment(payload, invoice)
+                onApplyTemplate={handleApplyTemplateFromGallery}
+                onSelectAccent={(accentColor, customAccentHex) =>
+                  setInvoice((prev) => ({
+                    ...prev,
+                    accentColor,
+                    customAccentHex,
+                    updatedAt: new Date().toISOString(),
+                  }))
                 }
-                onShareAttachmentToChannel={(params) =>
-                  handleShareAttachmentToChannel(params, invoice)
+                onToggleSurfaceTone={(surfaceTone) =>
+                  setInvoice((prev) => ({
+                    ...prev,
+                    surfaceTone,
+                    updatedAt: new Date().toISOString(),
+                  }))
                 }
-                onSharePdfFile={handleSharePdfFile}
-                onPrintPdf={handlePrintPdf}
-                isExportingPdf={isExportingPdf}
-                defaultCountryCode={defaultCountryCode}
-                onChangeDefaultCountryCode={handleCountryCodeChange}
-                automationCapabilities={automationCapabilities}
-                automationConfig={automationConfig}
-                onUpdateAutomationConfig={handleUpdateAutomationConfig}
-                onAutoSendEmailApi={(payload) =>
-                  handleAutoSendEmailApi(payload, invoice)
+                onUpdateStyleOptions={(patch) =>
+                  setInvoice((prev) => ({
+                    ...prev,
+                    ...patch,
+                    updatedAt: new Date().toISOString(),
+                  }))
                 }
-                onAutoSendWhatsAppApi={(payload) =>
-                  handleAutoSendWhatsAppApi(payload, invoice)
-                }
-                onOpenIntegrations={() => setIntegrationsModalOpen(true)}
               />
-            ) : (
+            </div>
+          )}
+
+          {view === 'saved' && (
+            <div className="no-print">
               <SavedInvoicesPanel
                 user={user}
                 onSignIn={handleOpenSignInModal}
@@ -2615,6 +3627,7 @@ export default function App() {
                 dueCandidates={dueCandidates}
                 scheduledServerJobs={scheduledServerJobs}
                 batchProgress={batchProgress}
+                syncWarning={syncWarning}
                 onUpdateAutomationConfig={handleUpdateAutomationConfig}
                 onSyncBackgroundSchedule={handleSyncBackgroundSchedule}
                 onCancelScheduledJob={handleCancelScheduledJob}
@@ -2622,90 +3635,61 @@ export default function App() {
                 onRetryCloudSync={handleRetryCloudSync}
                 onExportDeviceBackup={handleExportDeviceBackup}
                 onImportDeviceBackup={handleImportDeviceBackup}
-                onDispatchReminderWithAttachment={
-                  handleDispatchReminderWithAttachment
-                }
+                onDispatchReminderWithAttachment={handleDispatchReminderWithAttachment}
                 onSaveInvoicePdfToDevice={handleSavePdfToDevice}
                 onLoadInvoice={handleLoadSavedInvoice}
                 onDuplicateInvoice={handleDuplicateSaved}
                 onDeleteInvoice={handleDeleteSaved}
                 onUpdateStatus={handleUpdateSavedStatus}
+                onBulkUpdateStatus={handleBulkUpdateStatus}
+                onBulkDelete={handleBulkDelete}
+                onNewInvoiceForClient={handleNewInvoiceForClient}
                 onCreateBlank={handleCreateBlank}
                 onOpenIntegrations={() => setIntegrationsModalOpen(true)}
+                onOpenFollowUps={() => setView('followups')}
+                onOpenPayments={(target) => setPaymentModalInvoiceId(target.id)}
               />
-            )}
-          </div>
-
-          {/* Right Pane: Dynamic Live Invoice Preview */}
-          <div className="print-only-container lg:col-span-7 space-y-3 lg:sticky lg:top-20">
-            <div className="no-print flex flex-wrap items-center justify-between gap-3 px-1">
-              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Live Preview
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>Click any section on the sheet to edit</span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <label htmlFor="preview-template-quick" className="sr-only">
-                  Switch invoice template
-                </label>
-                <select
-                  id="preview-template-quick"
-                  value={invoice.templateId}
-                  onChange={(e) => {
-                    const tpl = e.target.value as TemplateId;
-                    setInvoice((prev) => ({
-                      ...prev,
-                      templateId: tpl,
-                      surfaceTone:
-                        tpl === 'nocturne'
-                          ? 'dark'
-                          : prev.templateId === 'nocturne'
-                          ? 'light'
-                          : prev.surfaceTone,
-                    }));
-                  }}
-                  className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-600"
-                >
-                  {TEMPLATE_OPTIONS.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={handleSaveToHistory}
-                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Save
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handlePrintPdf}
-                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                  Print
-                </button>
-              </div>
             </div>
+          )}
 
-            <InvoicePreview
-              invoice={invoice}
-              onJumpToStep={(targetStep) => {
-                setView('builder');
-                setStep(targetStep);
-              }}
-            />
-          </div>
+          {view === 'clients' && (
+            <div className="no-print">
+              <ClientsDirectory
+                invoices={savedInvoices}
+                onNewInvoiceForClient={handleNewInvoiceForClient}
+                onCreateBlank={handleCreateBlank}
+              />
+            </div>
+          )}
+
+          {view === 'followups' && (
+            <div className="no-print">
+              <FollowUpsHub
+                user={user}
+                invoices={savedInvoices}
+                defaultCountryCode={defaultCountryCode}
+                isExportingPdf={isExportingPdf}
+                automationConfig={automationConfig}
+                automationCapabilities={automationCapabilities}
+                dispatchLogs={dispatchLogs}
+                dueCandidates={dueCandidates}
+                scheduledServerJobs={scheduledServerJobs}
+                batchProgress={batchProgress}
+                onUpdateAutomationConfig={handleUpdateAutomationConfig}
+                onSyncBackgroundSchedule={handleSyncBackgroundSchedule}
+                onCancelScheduledJob={handleCancelScheduledJob}
+                onRetryScheduledJob={handleRetryScheduledJob}
+                onScheduleSingleFollowUp={handleScheduleSingleFollowUp}
+                onRunBatchAutomatedDispatch={handleRunBatchAutomatedDispatch}
+                onDispatchReminderWithAttachment={handleDispatchReminderWithAttachment}
+                onOpenIntegrations={() => setIntegrationsModalOpen(true)}
+                onRefreshCapabilities={handleRefreshAutomationCapabilities}
+                onOpenSignIn={handleOpenSignInModal}
+              />
+            </div>
+          )}
         </div>
-      </main>
+      </WorkspaceShell>
 
       {/* Dedicated Off-Screen Fixed-Width A4 Export Canvas */}
       <div
@@ -2758,6 +3742,21 @@ export default function App() {
         onTestEmailApi={handleTestEmailApi}
         onTestWebhook={handleTestWebhook}
         onOpenSignIn={handleOpenSignInModal}
+        senderName={savedSender.businessName || invoice.sender.businessName}
+        senderEmail={savedSender.email || invoice.sender.email}
+        senderPhone={savedSender.phone || invoice.sender.phone}
+        defaultCountryCode={defaultCountryCode}
+        automationConfig={automationConfig}
+        onSaveBasicSetup={handleSaveBasicMessagingSetup}
+      />
+
+      <PaymentManagerModal
+        open={Boolean(paymentModalInvoice)}
+        invoice={paymentModalInvoice}
+        onClose={() => setPaymentModalInvoiceId(null)}
+        onUpdatePaymentLink={handleUpdatePaymentLink}
+        onRecordPayment={handleRecordPayment}
+        onDeletePayment={handleDeletePayment}
       />
 
       <WorkspaceConfirmDialog
@@ -2783,11 +3782,28 @@ export default function App() {
         }}
       />
 
+      <ProfileVaultModal
+        open={vaultModalOpen}
+        user={user}
+        profiles={savedPayoutProfiles}
+        currentBank={invoice.bank}
+        currentSender={invoice.sender}
+        onClose={() => setVaultModalOpen(false)}
+        onApplyProfile={handleApplyPayoutProfile}
+        onSaveProfile={handleSavePayoutProfile}
+        onSetDefaultProfile={handleSetDefaultPayoutProfile}
+        onDeleteProfile={handleDeletePayoutProfile}
+        onOpenSignIn={() => {
+          setVaultModalOpen(false);
+          handleOpenSignInModal();
+        }}
+      />
+
       {toastMessage && (
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed bottom-5 right-5 z-40 px-4 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium rounded-lg shadow-lg"
+          className="no-print fixed bottom-5 right-5 z-40 px-4 py-2.5 bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-xs font-medium rounded-md shadow-xl border border-white/10"
         >
           {toastMessage}
         </div>

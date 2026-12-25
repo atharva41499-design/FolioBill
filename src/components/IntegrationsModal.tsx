@@ -2,18 +2,19 @@ import type { User } from 'firebase/auth';
 import {
   Check,
   CheckCircle2,
-  Copy,
+  ChevronDown,
   Mail,
   MessageCircle,
-  Plug,
   RefreshCw,
   Send,
   ShieldCheck,
-  Webhook,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AutomationCapabilities } from '../types/invoice';
+import type {
+  AutomationCapabilities,
+  AutomationConfig,
+} from '../types/invoice';
 
 interface IntegrationsModalProps {
   open: boolean;
@@ -31,47 +32,41 @@ interface IntegrationsModalProps {
   onTestEmailApi: () => Promise<{ recipient: string; messageId: string }>;
   onTestWebhook: () => Promise<{ statusCode: number; targetHost: string }>;
   onOpenSignIn: () => void;
+  senderName?: string;
+  senderEmail?: string;
+  senderPhone?: string;
+  defaultCountryCode?: string;
+  automationConfig?: AutomationConfig;
+  onSaveBasicSetup?: (payload: {
+    senderName: string;
+    senderEmail: string;
+    senderPhone: string;
+    defaultCountryCode: string;
+    toneNote: string;
+    enableScheduledReminders: boolean;
+    remindBeforeDueDays: number;
+    remindOnDueDate: boolean;
+    remind3DaysOverdue: boolean;
+    remind7DaysOverdue: boolean;
+    remind14DaysOverdue: boolean;
+  }) => void;
 }
 
-interface SecretRow {
-  name: string;
-  hint: string;
-}
-
-const WHATSAPP_SECRETS: SecretRow[] = [
+const TONE_PRESETS = [
   {
-    name: 'WHATSAPP_ACCESS_TOKEN',
-    hint: 'Permanent system-user token from Meta Business Suite',
+    id: 'friendly',
+    label: 'Warm & friendly',
+    note: 'Thanks again for working together! Let me know if you need anything else.',
   },
   {
-    name: 'WHATSAPP_PHONE_NUMBER_ID',
-    hint: 'Numeric Phone Number ID from WhatsApp -> API Setup',
+    id: 'professional',
+    label: 'Clear & professional',
+    note: 'Please reply if you need a revised copy or updated payment receipt.',
   },
   {
-    name: 'WHATSAPP_API_VERSION',
-    hint: 'Optional Graph version (defaults to v21.0)',
-  },
-];
-
-const RESEND_SECRETS: SecretRow[] = [
-  {
-    name: 'RESEND_API_KEY',
-    hint: 'Server API key from resend.com/api-keys',
-  },
-  {
-    name: 'RESEND_FROM_EMAIL',
-    hint: 'Verified sender (e.g. Billing <billing@yourdomain.com>)',
-  },
-];
-
-const WEBHOOK_SECRETS: SecretRow[] = [
-  {
-    name: 'AUTOMATION_WEBHOOK_URL',
-    hint: 'HTTPS endpoint from Zapier, Make, n8n, or your WhatsApp BSP',
-  },
-  {
-    name: 'AUTOMATION_WEBHOOK_SECRET',
-    hint: 'Optional signing key for X-Settled-Signature (HMAC-SHA256)',
+    id: 'direct',
+    label: 'Short & direct',
+    note: 'Kindly confirm once payment is processed.',
   },
 ];
 
@@ -87,22 +82,57 @@ export function IntegrationsModal({
   onTestEmailApi,
   onTestWebhook,
   onOpenSignIn,
+  senderName = '',
+  senderEmail = '',
+  senderPhone = '',
+  defaultCountryCode = '1',
+  automationConfig,
+  onSaveBasicSetup,
 }: IntegrationsModalProps) {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [nameVal, setNameVal] = useState(senderName);
+  const [emailVal, setEmailVal] = useState(senderEmail);
+  const [countryVal, setCountryVal] = useState(defaultCountryCode);
+  const [phoneVal, setPhoneVal] = useState(senderPhone);
+  const [toneId, setToneId] = useState('friendly');
+  const [enableSchedule, setEnableSchedule] = useState(
+    automationConfig?.enableScheduledReminders ?? true
+  );
+  const [beforeDue, setBeforeDue] = useState(
+    (automationConfig?.remindBeforeDueDays ?? 2) > 0
+  );
+  const [onDue, setOnDue] = useState(automationConfig?.remindOnDueDate ?? true);
+  const [after3, setAfter3] = useState(automationConfig?.remind3DaysOverdue ?? true);
+  const [after7, setAfter7] = useState(automationConfig?.remind7DaysOverdue ?? true);
+  const [after14, setAfter14] = useState(automationConfig?.remind14DaysOverdue ?? false);
+  const [savedFeedback, setSavedFeedback] = useState(false);
+
   const [busyAction, setBusyAction] = useState<
     'gmail' | 'whatsapp' | 'email' | 'webhook' | null
   >(null);
-  const [waResult, setWaResult] = useState<string | null>(null);
-  const [emailResult, setEmailResult] = useState<string | null>(null);
-  const [webhookResult, setWebhookResult] = useState<string | null>(null);
+  const [testNotice, setTestNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setNameVal(senderName);
+    setEmailVal(senderEmail);
+    setCountryVal(defaultCountryCode || '1');
+    setPhoneVal(senderPhone);
+    setEnableSchedule(automationConfig?.enableScheduledReminders ?? true);
+    setBeforeDue((automationConfig?.remindBeforeDueDays ?? 2) > 0);
+    setOnDue(automationConfig?.remindOnDueDate ?? true);
+    setAfter3(automationConfig?.remind3DaysOverdue ?? true);
+    setAfter7(automationConfig?.remind7DaysOverdue ?? true);
+    setAfter14(automationConfig?.remind14DaysOverdue ?? false);
+    setSavedFeedback(false);
+    setErrorBanner(null);
+    setTestNotice(null);
+  }, [open, senderName, senderEmail, senderPhone, defaultCountryCode, automationConfig]);
+
+  useEffect(() => {
+    if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -110,343 +140,385 @@ export function IntegrationsModal({
 
   if (!open) return null;
 
-  const copySecretName = async (name: string) => {
-    try {
-      await navigator.clipboard.writeText(name);
-      setCopiedKey(name);
-      window.setTimeout(() => {
-        setCopiedKey((prev) => (prev === name ? null : prev));
-      }, 2000);
-    } catch {
-      // Clipboard blocked in non-HTTPS contexts
-    }
+  const handleSaveSetup = (e: React.FormEvent) => {
+    e.preventDefault();
+    const chosenTone = TONE_PRESETS.find((t) => t.id === toneId) || TONE_PRESETS[0];
+    onSaveBasicSetup?.({
+      senderName: nameVal.trim(),
+      senderEmail: emailVal.trim(),
+      senderPhone: phoneVal.trim(),
+      defaultCountryCode: countryVal.trim() || '1',
+      toneNote: chosenTone.note,
+      enableScheduledReminders: enableSchedule,
+      remindBeforeDueDays: beforeDue ? 2 : 0,
+      remindOnDueDate: onDue,
+      remind3DaysOverdue: after3,
+      remind7DaysOverdue: after7,
+      remind14DaysOverdue: after14,
+    });
+    setSavedFeedback(true);
+    window.setTimeout(() => setSavedFeedback(false), 2600);
   };
 
-  const renderSecretChips = (rows: SecretRow[]) => (
-    <div className="space-y-1.5">
-      {rows.map((row) => (
-        <div
-          key={row.name}
-          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
-        >
-          <div className="min-w-0">
-            <code className="block text-[11px] font-mono font-semibold text-slate-900 dark:text-slate-100">
-              {row.name}
-            </code>
-            <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-              {row.hint}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void copySecretName(row.name)}
-            className="min-h-[28px] inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md cursor-pointer shrink-0"
-          >
-            {copiedKey === row.name ? (
-              <>
-                <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="w-3 h-3" aria-hidden="true" />
-                Copy Key
-              </>
-            )}
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-
-  const handleRunTest = async (
+  const runOwnerTest = async (
     kind: 'gmail' | 'whatsapp' | 'email' | 'webhook'
   ) => {
     setErrorBanner(null);
+    setTestNotice(null);
     setBusyAction(kind);
     try {
       if (kind === 'gmail') {
         await onConnectGmail();
+        setTestNotice('Gmail connected — invoices can now send straight from your inbox.');
       } else if (kind === 'whatsapp') {
         const res = await onTestWhatsApp();
-        setWaResult(
-          `Verified: ${res.verifiedName}${
-            res.displayPhoneNumber ? ` (${res.displayPhoneNumber})` : ''
-          } · Quality: ${res.qualityRating}`
-        );
+        setTestNotice(`WhatsApp verified: ${res.verifiedName} (${res.displayPhoneNumber}).`);
       } else if (kind === 'email') {
         const res = await onTestEmailApi();
-        setEmailResult(`Test PDF emailed to ${res.recipient}.`);
-      } else {
+        setTestNotice(`Test email sent to ${res.recipient}.`);
+      } else if (kind === 'webhook') {
         const res = await onTestWebhook();
-        setWebhookResult(
-          `Webhook delivered HTTP ${res.statusCode} to ${res.targetHost}.`
-        );
+        setTestNotice(`Webhook reached ${res.targetHost} (HTTP ${res.statusCode}).`);
       }
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error ? err.message : 'Connection test failed.'
-      );
+      setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyAction(null);
     }
   };
 
+  const backgroundEmailReady = capabilities.emailApiConfigured;
+  const backgroundWhatsAppReady = capabilities.whatsappCloudConfigured;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="integrations-modal-title"
-      className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+      aria-labelledby="messaging-setup-title"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[90vh] flex flex-col bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg shadow-2xl overflow-hidden view-enter">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Plug className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-              <h2
-                id="integrations-modal-title"
-                className="text-base font-semibold text-slate-900 dark:text-white"
-              >
-                Channels &amp; Pro API Connections
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Gmail auto-send works immediately after Google login. Professionals can optionally connect WhatsApp Business Cloud API, Resend Email API, or Webhooks via server Secrets—your credentials never enter the browser.
+        <div className="px-6 py-4 border-b border-[#DDD9CC] dark:border-[#20302A] flex items-start justify-between gap-4">
+          <div>
+            <h2
+              id="messaging-setup-title"
+              className="font-serif text-xl font-medium tracking-[-0.02em] text-[#0F3D34] dark:text-[#F2F4F1]"
+            >
+              Email &amp; WhatsApp Setup
+            </h2>
+            <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+              Enter your basic details once. No API keys or technical setup required for everyday use.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={isRefreshing}
-              onClick={() => void onRefreshCapabilities()}
-              className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              Refresh Status
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close channels and API connections"
-              className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white rounded-lg cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close messaging setup"
+            className="p-1.5 rounded-md text-[#6F7A74] hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
         </div>
 
-        {/* Scrollable body */}
-        <div className="p-6 overflow-y-auto space-y-4">
-          {errorBanner && (
-            <div
-              role="alert"
-              className="px-3.5 py-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-800 dark:text-red-200"
-            >
-              {errorBanner}
-            </div>
-          )}
-
-          {!user?.emailVerified && (
-            <div className="px-3.5 py-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900 dark:text-blue-100">
-              <span>
-                Sign in with a verified account to run live WhatsApp/Email/Webhook connection tests.
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenSignIn();
-                }}
-                className="min-h-[28px] px-2.5 py-1 font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800 cursor-pointer"
-              >
-                Sign In
-              </button>
-            </div>
-          )}
-
-          {/* 1. Gmail Direct */}
-          <section className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+        {/* Body */}
+        <form onSubmit={handleSaveSetup} className="p-6 overflow-y-auto space-y-6 text-xs">
+          {/* 1. One-Click Email Connection */}
+          <section className="space-y-3 pb-5 border-b border-[#EBE7DC] dark:border-[#20302A]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Gmail Direct Send (No API Keys Required)
-                </h3>
+              <div className="flex items-center gap-2 font-semibold text-sm text-[#0F3D34] dark:text-[#F2F4F1]">
+                <Mail className="w-4 h-4" aria-hidden="true" />
+                <span>1. Your Email</span>
               </div>
-              <span className="px-2 py-0.5 text-[11px] font-medium rounded border bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
-                {user ? 'Ready on Google OAuth' : 'Connect with Google Login'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Attaches the rendered invoice PDF and sends directly through your own Gmail account—ideal for everyday creators and freelancers.
-            </p>
-            <div>
               <button
                 type="button"
                 disabled={busyAction !== null}
-                onClick={() => void handleRunTest('gmail')}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+                onClick={() => void runOwnerTest('gmail')}
+                className="min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] font-semibold hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-50 cursor-pointer"
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                {busyAction === 'gmail' ? 'Connecting...' : 'Authorize / Refresh Gmail Permission'}
+                <Send className="w-3 h-3" aria-hidden="true" />
+                {busyAction === 'gmail' ? 'Connecting...' : 'Connect Gmail (1-click)'}
               </button>
+            </div>
+            <p className="text-[#5C6761] dark:text-[#9CA9A3] leading-relaxed">
+              Connect Gmail once and your PDF invoices send straight from your own inbox when you click Send — no copy-pasting or technical setup.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label
+                  htmlFor="setup-sender-name"
+                  className="block font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
+                >
+                  Your Name or Brand
+                </label>
+                <input
+                  id="setup-sender-name"
+                  type="text"
+                  value={nameVal}
+                  onChange={(e) => setNameVal(e.target.value)}
+                  placeholder="e.g. Maya Lin Creative"
+                  className="w-full min-h-[38px] px-3 py-1.5 bg-[#F8F6F0] dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="setup-sender-email"
+                  className="block font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
+                >
+                  Reply-To Email
+                </label>
+                <input
+                  id="setup-sender-email"
+                  type="email"
+                  value={emailVal}
+                  onChange={(e) => setEmailVal(e.target.value)}
+                  placeholder="you@yourdomain.com"
+                  className="w-full min-h-[38px] px-3 py-1.5 bg-[#F8F6F0] dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                />
+              </div>
             </div>
           </section>
 
-          {/* 2. WhatsApp Business Cloud API */}
-          <section className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MessageCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  WhatsApp Business Cloud API (Meta)
-                </h3>
-              </div>
-              <span
-                className={`px-2 py-0.5 text-[11px] font-medium rounded border ${
-                  capabilities.whatsappCloudConfigured
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {capabilities.whatsappCloudConfigured
-                  ? `Connected (${capabilities.whatsappPhoneIdMasked || 'Active'})`
-                  : 'Optional · Not Connected'}
-              </span>
+          {/* 2. Your WhatsApp Number & Tone */}
+          <section className="space-y-3 pb-5 border-b border-[#EBE7DC] dark:border-[#20302A]">
+            <div className="flex items-center gap-2 font-semibold text-sm text-[#0F3D34] dark:text-[#F2F4F1]">
+              <MessageCircle className="w-4 h-4" aria-hidden="true" />
+              <span>2. Your WhatsApp Number</span>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Unlocks zero-touch WhatsApp PDF delivery without opening personal WhatsApp chat. Create a WhatsApp Business App in{' '}
-              <span className="font-medium">developers.facebook.com</span>, generate a permanent token, and add these keys under{' '}
-              <span className="font-semibold">Settings → Secrets</span>:
+            <p className="text-[#5C6761] dark:text-[#9CA9A3] leading-relaxed">
+              Just tell us the phone number clients know you by and how you like reminders to sound.
             </p>
-            {renderSecretChips(WHATSAPP_SECRETS)}
-            {waResult && (
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                {waResult}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={
-                  !capabilities.whatsappCloudConfigured ||
-                  !user?.emailVerified ||
-                  busyAction !== null
-                }
-                onClick={() => void handleRunTest('whatsapp')}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-lg cursor-pointer"
+
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div>
+                <label
+                  htmlFor="setup-cc"
+                  className="block font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
+                >
+                  Country Code
+                </label>
+                <select
+                  id="setup-cc"
+                  value={countryVal}
+                  onChange={(e) => setCountryVal(e.target.value)}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 bg-[#F8F6F0] dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                >
+                  <option value="91">+91 (IN)</option>
+                  <option value="1">+1 (US/CA)</option>
+                  <option value="44">+44 (UK)</option>
+                  <option value="61">+61 (AU)</option>
+                  <option value="65">+65 (SG)</option>
+                  <option value="971">+971 (UAE)</option>
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label
+                  htmlFor="setup-phone"
+                  className="block font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
+                >
+                  Your WhatsApp Phone Number
+                </label>
+                <input
+                  id="setup-phone"
+                  type="tel"
+                  value={phoneVal}
+                  onChange={(e) => setPhoneVal(e.target.value)}
+                  placeholder="98765 43210"
+                  className="w-full min-h-[38px] px-3 py-1.5 bg-[#F8F6F0] dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md font-mono tabular-nums text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="setup-tone"
+                className="block font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
               >
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                {busyAction === 'whatsapp' ? 'Verifying...' : 'Verify Meta Connection'}
-              </button>
-              {!capabilities.whatsappCloudConfigured && (
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Add keys in Settings → Secrets, then click Refresh Status.
-                </span>
-              )}
+                Reminder Tone
+              </label>
+              <select
+                id="setup-tone"
+                value={toneId}
+                onChange={(e) => setToneId(e.target.value)}
+                className="w-full min-h-[38px] px-3 py-1.5 bg-[#F8F6F0] dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+              >
+                {TONE_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label} — {preset.note}
+                  </option>
+                ))}
+              </select>
             </div>
           </section>
 
-          {/* 3. Unattended Server Email API */}
-          <section className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Send className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Unattended Email API (Resend — 24/7 Background Scheduler)
-                </h3>
-              </div>
-              <span
-                className={`px-2 py-0.5 text-[11px] font-medium rounded border ${
-                  capabilities.emailApiConfigured
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {capabilities.emailApiConfigured
-                  ? `Connected (${capabilities.emailFromMasked || 'Active'})`
-                  : 'Optional · Not Connected'}
+          {/* 3. Simple Reminder Schedule */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-sm text-[#0F3D34] dark:text-[#F2F4F1]">
+                3. Automatic Follow-up Timing
               </span>
+              <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-[#0F3D34] dark:text-[#34D399]">
+                <input
+                  type="checkbox"
+                  checked={enableSchedule}
+                  onChange={(e) => setEnableSchedule(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#0F3D34]"
+                />
+                Enabled
+              </label>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Lets scheduled due-date and overdue reminders fire automatically on the server even after you close the browser.
-            </p>
-            {renderSecretChips(RESEND_SECRETS)}
-            {emailResult && (
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                {emailResult}
+
+            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2 ${enableSchedule ? '' : 'opacity-45 pointer-events-none'}`}>
+              {[
+                { label: '2 days before due date', checked: beforeDue, set: setBeforeDue },
+                { label: 'On the due date', checked: onDue, set: setOnDue },
+                { label: '3 days overdue (gentle nudge)', checked: after3, set: setAfter3 },
+                { label: '7 days overdue (follow-up)', checked: after7, set: setAfter7 },
+                { label: '14 days overdue (final reminder)', checked: after14, set: setAfter14 },
+              ].map((item) => (
+                <label
+                  key={item.label}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-md border border-[#EBE7DC] dark:border-[#20302A] bg-[#F8F6F0]/70 dark:bg-[#0D1613] cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    onChange={(e) => item.set(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#0F3D34]"
+                  />
+                  <span className="text-[#141917] dark:text-[#F2F4F1]">{item.label}</span>
+                </label>
+              ))}
+            </div>
+
+            {/* Plain-English Background Status */}
+            <div className="mt-3 p-3.5 rounded-md bg-[#E5ECE8]/70 dark:bg-[#15221E] border border-[#0F3D34]/15 dark:border-[#34D399]/20 space-y-1.5 text-[11px] text-[#2E3834] dark:text-[#C9D3CE]">
+              <div className="flex items-center gap-1.5 font-semibold text-[#0F3D34] dark:text-[#34D399]">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Sending Status</span>
+              </div>
+              <p>
+                <strong>Gmail direct PDF send:</strong> Ready right now with 1-click Google sign-in.
               </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={
-                  !capabilities.emailApiConfigured ||
-                  !user?.emailVerified ||
-                  busyAction !== null
-                }
-                onClick={() => void handleRunTest('email')}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-40 rounded-lg cursor-pointer"
-              >
-                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                {busyAction === 'email' ? 'Sending...' : 'Send Test Email to Me'}
-              </button>
+              <p>
+                <strong>Background email (when app is closed):</strong>{' '}
+                {backgroundEmailReady ? 'Active' : 'Waiting for site owner activation'}.
+              </p>
+              <p>
+                <strong>Automated WhatsApp PDF delivery:</strong>{' '}
+                {backgroundWhatsAppReady ? 'Active' : 'Waiting for site owner activation'}.
+              </p>
             </div>
           </section>
 
-          {/* 4. Automation Webhook (Zapier / Make / n8n / Custom BSP) */}
-          <section className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Webhook className="w-4 h-4 text-slate-700 dark:text-slate-300" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Automation Webhook (Zapier, Make, n8n, Twilio, Interakt)
-                </h3>
-              </div>
-              <span
-                className={`px-2 py-0.5 text-[11px] font-medium rounded border ${
-                  capabilities.webhookConfigured
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {capabilities.webhookConfigured ? 'Connected (HTTPS)' : 'Optional · Not Connected'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Receives signed HTTPS JSON events (<code className="font-mono">invoice.sent</code>, <code className="font-mono">invoice.paid</code>, <code className="font-mono">invoice.scheduled_sent</code>) so any external CRM or WhatsApp BSP workflow stays in sync.
+          {testNotice && (
+            <p className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {testNotice}
             </p>
-            {renderSecretChips(WEBHOOK_SECRETS)}
-            {webhookResult && (
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                {webhookResult}
-              </p>
+          )}
+          {errorBanner && (
+            <p role="alert" className="text-rose-700 dark:text-rose-400 font-medium">
+              {errorBanner}
+            </p>
+          )}
+
+          {/* Save Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#EBE7DC] dark:border-[#20302A]">
+            {savedFeedback ? (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                <Check className="w-4 h-4" aria-hidden="true" />
+                Preferences saved
+              </span>
+            ) : (
+              <span className="text-[#6F7A74] dark:text-[#72807A]">
+                {user ? 'Syncs to your account' : 'Saved on this device'}
+              </span>
             )}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={
-                  !capabilities.webhookConfigured ||
-                  !user?.emailVerified ||
-                  busyAction !== null
-                }
-                onClick={() => void handleRunTest('webhook')}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 rounded-lg cursor-pointer"
+                onClick={onClose}
+                className="min-h-[38px] px-3.5 py-1.5 font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
               >
-                <Webhook className="w-3.5 h-3.5" aria-hidden="true" />
-                {busyAction === 'webhook' ? 'Sending...' : 'Send Test Webhook'}
+                Close
+              </button>
+              <button
+                type="submit"
+                className="min-h-[38px] px-4 py-1.5 font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] cursor-pointer"
+              >
+                Save Setup
               </button>
             </div>
-          </section>
-        </div>
+          </div>
+
+          {/* Collapsed Site-Owner Only Technical Area */}
+          <details className="pt-3 border-t border-[#EBE7DC] dark:border-[#20302A] group">
+            <summary className="list-none flex items-center justify-between cursor-pointer text-[11px] font-medium text-[#6F7A74] dark:text-[#72807A] hover:text-[#0F3D34] dark:hover:text-[#F2F4F1]">
+              <span>Site owner technical options (not needed by clients)</span>
+              <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 p-3.5 rounded-md bg-[#F8F6F0] dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] space-y-3 text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
+              <p>
+                Everyday users should never enter API keys. To unlock 24/7 background sending across all your users, the site owner can configure hosting environment variables once and run checks below.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => void onRefreshCapabilities()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  Refresh status
+                </button>
+                {user ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={!backgroundEmailReady || busyAction !== null}
+                      onClick={() => void runOwnerTest('email')}
+                      className="px-2.5 py-1 rounded border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] disabled:opacity-40 cursor-pointer"
+                    >
+                      Test email server
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!backgroundWhatsAppReady || busyAction !== null}
+                      onClick={() => void runOwnerTest('whatsapp')}
+                      className="px-2.5 py-1 rounded border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] disabled:opacity-40 cursor-pointer"
+                    >
+                      Test WhatsApp server
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!capabilities.webhookConfigured || busyAction !== null}
+                      onClick={() => void runOwnerTest('webhook')}
+                      className="px-2.5 py-1 rounded border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] disabled:opacity-40 cursor-pointer"
+                    >
+                      Test webhook
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenSignIn();
+                    }}
+                    className="underline font-medium text-[#0F3D34] dark:text-[#34D399] cursor-pointer"
+                  >
+                    Sign in to run server checks
+                  </button>
+                )}
+              </div>
+            </div>
+          </details>
+        </form>
       </div>
     </div>
   );

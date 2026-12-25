@@ -130,3 +130,27 @@ test('buildServerReminderSchedulePlans schedules future trigger dates and skips 
   assert.equal(plans[0].sendAtIso, '2026-12-13T09:00:00.000Z');
   assert.equal(plans[1].sendAtIso, '2026-12-17T09:00:00.000Z');
 });
+
+test('computeDueReminderCandidates handles before-due and 14d-overdue escalation rules when enabled', () => {
+  const today = '2026-12-10';
+  const config: AutomationConfig = {
+    ...DEFAULT_AUTOMATION_CONFIG,
+    remindBeforeDueDays: 3,
+    remind14DaysOverdue: true,
+    emailSubjectTemplate: 'Reminder {{invoiceNumber}} — {{amount}}',
+    emailBodyTemplate: 'Hi {{client}}, due {{dueDate}} for {{businessName}}.',
+  };
+  const soon = makeInvoice({ id: 'inv_soon', invoiceNumber: 'INV-301', dueDate: '2026-12-12' });
+  const late = makeInvoice({ id: 'inv_late', invoiceNumber: 'INV-302', dueDate: '2026-11-20' });
+
+  const due = computeDueReminderCandidates([soon, late], config, [], '1', today);
+  assert.equal(due.length, 2);
+  assert.equal(due[0].invoice.id, 'inv_late');
+  assert.equal(due[0].triggerKey, '14d-overdue');
+  assert.equal(due[1].invoice.id, 'inv_soon');
+  assert.equal(due[1].triggerKey, 'before-due');
+  assert.match(due[1].subject, /INV-301/);
+  assert.match(due[1].emailBody, /Elena Vance/);
+  assert.match(due[1].emailBody, /Plated Studio/);
+});
+

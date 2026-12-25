@@ -172,10 +172,10 @@ export function validateInvoiceForDispatch(invoice: InvoiceData): ValidationIssu
   if (!invoice.client.name.trim() && !invoice.client.company.trim()) {
     issues.push({ field: 'client', message: 'Add a client or brand name.' });
   }
-  if (!hasAnyBankDetails(invoice.bank)) {
+  if (!hasAnyBankDetails(invoice.bank) && !invoice.paymentLink?.trim()) {
     issues.push({
       field: 'bank',
-      message: 'Add bank or payout details so your client knows how to pay.',
+      message: 'Add bank/payout details or an online payment link so your client knows how to pay.',
     });
   }
   const hasValidLine = invoice.items.some(

@@ -141,6 +141,26 @@ export async function cancelScheduledAutomationJob(
   return data.job;
 }
 
+export async function retryScheduledAutomationJob(
+  idToken: string,
+  jobId: string
+): Promise<{
+  job: ScheduledServerJobSummary;
+  jobs: ScheduledServerJobSummary[];
+  runResult: { processed: number; sent: number; failed: number };
+}> {
+  const res = await fetch(
+    `/api/automation/jobs/${encodeURIComponent(jobId)}/retry`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    }
+  );
+  return parseApiJson(res, 'Could not retry scheduled job.');
+}
+
 export async function clearScheduledJobsForInvoice(
   idToken: string,
   invoiceId: string

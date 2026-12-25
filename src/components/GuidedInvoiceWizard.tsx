@@ -6,7 +6,9 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  CreditCard,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Image as ImageIcon,
@@ -14,7 +16,6 @@ import {
   Lock,
   MessageCircle,
   Palette,
-  Plug,
   Plus,
   Printer,
   QrCode,
@@ -24,24 +25,32 @@ import {
   Trash2,
   Upload,
   X,
-  Zap,
 } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { ACCENT_COLORS, TEMPLATE_OPTIONS } from '../data/presets';
+import { motion } from 'motion/react';
+import { TEMPLATE_OPTIONS } from '../data/presets';
 import type {
-  AccentColorId,
   AutomationCapabilities,
   AutomationConfig,
+  CornerStyle,
   CurrencyCode,
   GstRegime,
   InvoiceData,
+  InvoiceFontStyle,
   LineItem,
   QrMode,
+  SavedPayoutProfile,
+  SheetDensity,
   TaxMode,
   TemplateId,
   WizardStep,
 } from '../types/invoice';
-import { normalizeHexColor } from '../utils/colorPalette';
+import {
+  ACCENT_COLORS,
+  CURATED_SWATCHES,
+  getContrastingTextHex,
+  normalizeHexColor,
+} from '../utils/colorPalette';
 import {
   buildEmailDispatchPayload,
   buildWhatsAppDispatchPayload,
@@ -64,6 +73,11 @@ import {
   getCachedQrDataUrl,
   resolveAutoUpiUri,
 } from '../utils/upiQr';
+import {
+  isValidPaymentLinkInput,
+  sanitizePaymentLinkUrl,
+} from '../utils/payments';
+import { maskAccountNumber } from '../utils/masking';
 
 interface GuidedInvoiceWizardProps {
   step: WizardStep;
@@ -103,6 +117,12 @@ interface GuidedInvoiceWizardProps {
     caption: string;
   }) => Promise<void>;
   onOpenIntegrations: () => void;
+  onOpenTemplatesGallery?: () => void;
+  onOpenFollowUps?: () => void;
+  onOpenPayments?: () => void;
+  savedPayoutProfiles?: SavedPayoutProfile[];
+  onApplyPayoutProfile?: (profile: SavedPayoutProfile) => void;
+  onOpenVault?: () => void;
 }
 
 const STEPS: Array<{ id: WizardStep; title: string }> = [
@@ -113,30 +133,121 @@ const STEPS: Array<{ id: WizardStep; title: string }> = [
 ];
 
 const inputClass =
-  'w-full min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600';
+  'w-full min-h-[40px] px-3 py-2 text-[13px] bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399] transition-colors';
 
 const compactInputClass =
-  'w-full min-h-[38px] px-3 py-1.5 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600';
+  'w-full min-h-[36px] px-2.5 py-1.5 text-[13px] bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399] transition-colors';
 
 function TemplateMiniWireframe({ id }: { id: TemplateId }) {
+  if (id === 'cyber-neon') {
+    return (
+      <div className="h-7 rounded border-2 border-[#39FF14] overflow-hidden bg-[#05070E] p-1 flex flex-col justify-between">
+        <div className="flex justify-between items-center">
+          <div className="h-1.5 w-6 bg-[#39FF14] rounded-xs" />
+          <div className="h-1.5 w-3 bg-[#00E5FF] rounded-xs" />
+        </div>
+        <div className="h-1 w-full bg-[#39FF14]/40 rounded-xs" />
+      </div>
+    );
+  }
+  if (id === 'brutalist') {
+    return (
+      <div className="h-7 border-2 border-black overflow-hidden bg-[#FFFEF7] flex flex-col shadow-[2px_2px_0px_#000]">
+        <div className="h-3 bg-[#FACC15] border-b-2 border-black px-1 flex items-center">
+          <div className="h-1 w-6 bg-black" />
+        </div>
+        <div className="flex-1 p-1">
+          <div className="h-1 bg-black w-3/4" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'y2k-chrome') {
+    return (
+      <div className="h-7 rounded-lg border border-[#FF1E8A]/40 overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div
+          className="h-3 w-full"
+          style={{ background: 'linear-gradient(135deg, #FF1E8A, #8B5CF6, #06B6D4)' }}
+        />
+        <div className="flex-1 p-1">
+          <div className="h-1.5 bg-pink-100 dark:bg-pink-950/50 rounded-full w-4/5" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'acid-zine') {
+    return (
+      <div className="h-7 rounded border border-zinc-700 overflow-hidden bg-[#0B0B0F] flex">
+        <div className="w-1.5 bg-[#00E5FF] h-full" />
+        <div className="flex-1 p-1 flex flex-col justify-between">
+          <div className="h-1.5 w-7 bg-[#00E5FF] -rotate-2" />
+          <div className="h-1 w-full bg-zinc-700" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'candy-gradient') {
+    return (
+      <div className="h-7 rounded-md border border-orange-300 overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div
+          className="h-3 w-full"
+          style={{ background: 'linear-gradient(120deg, #FF5500, #EC4899, #F59E0B)' }}
+        />
+        <div className="flex-1 p-1 grid grid-cols-3 gap-0.5">
+          <div className="bg-orange-100 dark:bg-orange-950/50 rounded-xs" />
+          <div className="bg-pink-100 dark:bg-pink-950/50 rounded-xs" />
+          <div className="bg-amber-200 dark:bg-amber-900/60 rounded-xs" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'retro-arcade') {
+    return (
+      <div className="h-7 border-2 border-[#A855F7] overflow-hidden bg-[#090514] p-1 flex flex-col justify-between">
+        <div className="h-1.5 w-full border border-[#A855F7] bg-[#1D0F3A]" />
+        <div className="h-1 w-2/3 bg-[#A855F7]" />
+      </div>
+    );
+  }
+  if (id === 'hype-drop') {
+    return (
+      <div className="h-7 rounded border border-[#EF4444] overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div className="h-3.5 bg-[#EF4444] px-1 flex items-center justify-between">
+          <div className="h-1.5 w-7 bg-white" />
+          <div className="h-1 w-3 bg-white/70" />
+        </div>
+        <div className="flex-1 p-1">
+          <div className="h-1 bg-zinc-800 dark:bg-zinc-200 w-3/5" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'bubble-studio') {
+    return (
+      <div className="h-7 rounded-xl border-2 border-[#F43F5E] overflow-hidden bg-white dark:bg-[#111B18] p-1 flex flex-col justify-between">
+        <div className="h-2 rounded-full bg-[#F43F5E]" />
+        <div className="h-1.5 rounded-full bg-rose-100 dark:bg-rose-950/60 w-4/5" />
+      </div>
+    );
+  }
   if (id === 'creator') {
     return (
-      <div className="h-7 rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 flex flex-col">
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
         <div className="h-2.5 bg-blue-600 w-full" />
         <div className="flex-1 p-1 space-y-0.5">
-          <div className="h-1 bg-slate-200 dark:bg-slate-700 w-2/3 rounded-xs" />
-          <div className="h-1 bg-slate-100 dark:bg-slate-800 w-full rounded-xs" />
+          <div className="h-1 bg-zinc-200 dark:bg-[#182621] w-2/3 rounded-xs" />
+          <div className="h-1 bg-[#EBE7DC] dark:bg-[#182621] w-full rounded-xs" />
         </div>
       </div>
     );
   }
   if (id === 'sidebar') {
     return (
-      <div className="h-7 rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 flex">
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] flex">
         <div className="w-1/3 bg-emerald-600 h-full" />
         <div className="flex-1 p-1 space-y-1">
-          <div className="h-1 bg-slate-200 dark:bg-slate-700 w-4/5 rounded-xs" />
-          <div className="h-1 bg-slate-100 dark:bg-slate-800 w-3/5 rounded-xs" />
+          <div className="h-1 bg-zinc-200 dark:bg-[#182621] w-4/5 rounded-xs" />
+          <div className="h-1 bg-[#EBE7DC] dark:bg-[#182621] w-3/5 rounded-xs" />
         </div>
       </div>
     );
@@ -148,55 +259,138 @@ function TemplateMiniWireframe({ id }: { id: TemplateId }) {
           <div className="h-1.5 w-6 bg-sky-400 rounded-xs" />
           <div className="h-1.5 w-3 bg-slate-700 rounded-xs" />
         </div>
-        <div className="h-1.5 w-full bg-slate-800 rounded-xs" />
+        <div className="h-1.5 w-full bg-zinc-800 rounded-xs" />
       </div>
     );
   }
   if (id === 'swiss') {
     return (
-      <div className="h-7 rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 flex flex-col">
-        <div className="h-1 bg-slate-900 dark:bg-white w-full" />
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div className="h-1 bg-zinc-900 dark:bg-white w-full" />
         <div className="grid grid-cols-3 gap-0.5 p-1 flex-1">
-          <div className="col-span-2 border border-slate-300 dark:border-slate-700" />
-          <div className="bg-slate-200 dark:bg-slate-800" />
+          <div className="col-span-2 border border-[#C9C4B4] dark:border-[#20302A]" />
+          <div className="bg-zinc-200 dark:bg-[#182621]" />
         </div>
       </div>
     );
   }
   if (id === 'pastel') {
     return (
-      <div className="h-7 rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 p-1 space-y-1">
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] p-1 space-y-1">
         <div className="h-2.5 bg-rose-100 dark:bg-rose-950/60 rounded-sm" />
-        <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-sm" />
+        <div className="h-1.5 bg-[#EBE7DC] dark:bg-[#182621] rounded-sm" />
       </div>
     );
   }
   if (id === 'classic') {
     return (
-      <div className="h-7 rounded border border-slate-300 dark:border-slate-600 overflow-hidden bg-white dark:bg-slate-900 p-1 flex flex-col justify-between">
+      <div className="h-7 rounded border border-[#C9C4B4] dark:border-[#2B4038] overflow-hidden bg-white dark:bg-[#111B18] p-1 flex flex-col justify-between">
         <div className="border-b-2 border-double border-slate-400 pb-0.5 flex justify-between">
           <div className="h-1 w-5 bg-slate-700 dark:bg-slate-300" />
           <div className="h-1 w-3 bg-slate-400" />
         </div>
-        <div className="h-1.5 border border-slate-200 dark:border-slate-700" />
+        <div className="h-1.5 border border-[#DDD9CC] dark:border-[#20302A]" />
       </div>
     );
   }
   if (id === 'minimal') {
     return (
-      <div className="h-7 rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 p-1 space-y-1">
-        <div className="h-1 w-6 bg-slate-900 dark:bg-slate-200" />
-        <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-xs" />
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] p-1 space-y-1">
+        <div className="h-1 w-6 bg-zinc-900 dark:bg-zinc-200" />
+        <div className="h-2 bg-[#EBE7DC] dark:bg-[#182621] rounded-xs" />
+      </div>
+    );
+  }
+  if (id === 'executive') {
+    return (
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div className="h-2.5 bg-zinc-900 dark:bg-zinc-200 w-full" />
+        <div className="flex-1 p-1 space-y-0.5">
+          <div className="h-1 bg-slate-300 dark:bg-[#182621] w-1/2 rounded-xs" />
+          <div className="h-1 bg-[#EBE7DC] dark:bg-[#182621] w-full rounded-xs" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'split-header') {
+    return (
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div className="h-3 flex">
+          <div className="w-3/5 bg-[#EBE7DC] dark:bg-[#182621]" />
+          <div className="w-2/5 bg-[#0F3D34] dark:bg-[#34D399] dark:text-[#06130F]" />
+        </div>
+        <div className="flex-1 p-1">
+          <div className="h-1 bg-zinc-200 dark:bg-[#182621] w-full rounded-xs" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'ledger-pro') {
+    return (
+      <div className="h-7 rounded border border-[#C9C4B4] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] p-1 space-y-0.5">
+        <div className="h-1 bg-zinc-800 dark:bg-zinc-200 w-1/3" />
+        <div className="h-3 border border-[#C9C4B4] dark:border-[#20302A] grid grid-cols-3 divide-x divide-zinc-200 dark:divide-slate-700" />
+      </div>
+    );
+  }
+  if (id === 'atelier') {
+    return (
+      <div className="h-7 rounded border border-amber-200/80 dark:border-[#20302A] overflow-hidden bg-[#FAF7F2] dark:bg-[#111B18] p-1 flex flex-col items-center justify-center gap-0.5">
+        <div className="h-1 w-6 bg-amber-800/70 rounded-xs" />
+        <div className="h-px w-10 bg-amber-300" />
+        <div className="h-1 w-8 bg-slate-300 dark:bg-[#182621] rounded-xs" />
+      </div>
+    );
+  }
+  if (id === 'architect') {
+    return (
+      <div className="h-7 rounded border border-[#C9C4B4] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] p-1 flex flex-col gap-0.5">
+        <div className="grid grid-cols-4 gap-0.5 flex-1">
+          <div className="col-span-3 border border-dashed border-[#C9C4B4] dark:border-[#2B4038]" />
+          <div className="border border-slate-400 dark:border-slate-500 bg-[#EBE7DC] dark:bg-[#182621]" />
+        </div>
+        <div className="h-1 bg-zinc-200 dark:bg-[#182621] w-full" />
+      </div>
+    );
+  }
+  if (id === 'bold-poster') {
+    return (
+      <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] flex flex-col">
+        <div className="h-3.5 bg-rose-700 px-1 flex items-center">
+          <div className="h-1.5 w-8 bg-white/90 rounded-xs" />
+        </div>
+        <div className="flex-1 p-1">
+          <div className="h-1 bg-slate-300 dark:bg-[#182621] w-2/3" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'receipt') {
+    return (
+      <div className="h-7 rounded border border-dashed border-[#C9C4B4] dark:border-[#2B4038] overflow-hidden bg-zinc-50 dark:bg-[#111B18] p-1 flex flex-col items-center justify-between">
+        <div className="h-1 w-5 bg-zinc-800 dark:bg-zinc-200" />
+        <div className="w-full border-t border-dashed border-[#C9C4B4] dark:border-[#2B4038]" />
+        <div className="h-1 w-7 bg-slate-400" />
+      </div>
+    );
+  }
+  if (id === 'heritage') {
+    return (
+      <div className="h-7 rounded border border-amber-300/80 dark:border-[#20302A] overflow-hidden bg-[#FFFDF8] dark:bg-[#111B18] p-0.5">
+        <div className="h-full w-full border border-amber-400/60 p-0.5 flex flex-col items-center justify-center gap-0.5">
+          <div className="h-1 w-5 bg-amber-900/80" />
+          <div className="h-px w-full bg-amber-300/70" />
+        </div>
       </div>
     );
   }
   return (
-    <div className="h-7 rounded border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 p-1 space-y-1">
-      <div className="flex justify-between items-center border-b border-slate-200 dark:border-slate-700 pb-0.5">
-        <div className="h-1.5 w-6 bg-slate-800 dark:bg-slate-200 rounded-xs" />
+    <div className="h-7 rounded border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden bg-white dark:bg-[#111B18] p-1 space-y-1">
+      <div className="flex justify-between items-center border-b border-[#DDD9CC] dark:border-[#20302A] pb-0.5">
+        <div className="h-1.5 w-6 bg-zinc-800 dark:bg-zinc-200 rounded-xs" />
         <div className="h-1 w-3 bg-blue-600 rounded-xs" />
       </div>
-      <div className="h-1 w-full bg-slate-100 dark:bg-slate-800 rounded-xs" />
+      <div className="h-1 w-full bg-[#EBE7DC] dark:bg-[#182621] rounded-xs" />
     </div>
   );
 }
@@ -222,6 +416,12 @@ export function GuidedInvoiceWizard({
   onAutoSendEmailApi,
   onAutoSendWhatsAppApi,
   onOpenIntegrations,
+  onOpenTemplatesGallery,
+  onOpenFollowUps,
+  onOpenPayments,
+  savedPayoutProfiles = [],
+  onApplyPayoutProfile,
+  onOpenVault,
 }: GuidedInvoiceWizardProps) {
   const [showExtraSender, setShowExtraSender] = useState(false);
   const [showBriefParser, setShowBriefParser] = useState(false);
@@ -232,7 +432,7 @@ export function GuidedInvoiceWizard({
   const [qrError, setQrError] = useState<string | null>(null);
   const [isProcessingQr, setIsProcessingQr] = useState(false);
   const [showTaxGuide, setShowTaxGuide] = useState(true);
-  const [hideAccountNumber, setHideAccountNumber] = useState(false);
+  const [hideAccountNumber, setHideAccountNumber] = useState(true);
   const [showDiscountAndNotes, setShowDiscountAndNotes] = useState(
     invoice.discountValue > 0 || Boolean(invoice.notes.trim())
   );
@@ -269,18 +469,25 @@ export function GuidedInvoiceWizard({
     autoUpiUri ? getCachedQrDataUrl(autoUpiUri) : null
   );
 
+  const safePaymentLink = sanitizePaymentLinkUrl(invoice.paymentLink);
+  const paymentLinkInputValid = isValidPaymentLinkInput(invoice.paymentLink);
+  const qrSourceUri =
+    invoice.bank.qrMode === 'payment-link'
+      ? safePaymentLink
+      : autoUpiUri;
+
   useEffect(() => {
-    if (!autoUpiUri) {
+    if (!qrSourceUri) {
       setStep1QrDataUrl(null);
       return;
     }
-    const cached = getCachedQrDataUrl(autoUpiUri);
+    const cached = getCachedQrDataUrl(qrSourceUri);
     if (cached) {
       setStep1QrDataUrl(cached);
       return;
     }
     let cancelled = false;
-    void generateUpiQrDataUrl(autoUpiUri)
+    void generateUpiQrDataUrl(qrSourceUri)
       .then((url) => {
         if (!cancelled) setStep1QrDataUrl(url);
       })
@@ -290,7 +497,7 @@ export function GuidedInvoiceWizard({
     return () => {
       cancelled = true;
     };
-  }, [autoUpiUri]);
+  }, [qrSourceUri]);
 
   const updateBank = (patch: Partial<InvoiceData['bank']>) => {
     onChangeInvoice({
@@ -455,11 +662,11 @@ export function GuidedInvoiceWizard({
       : ACCENT_COLORS[invoice.accentColor]?.primaryHex || '#1D4ED8';
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden transition-colors">
-      {/* Friendly 4-Step Progress Strip */}
+    <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg overflow-hidden transition-colors">
+      {/* Minimal 4-Step Rail */}
       <nav
         aria-label="Invoice creation steps"
-        className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60"
+        className="grid grid-cols-4 border-b border-[#DDD9CC] dark:border-[#20302A] bg-[#F8F6F0] dark:bg-[#0D1613]"
       >
         {STEPS.map((s) => {
           const isCurrent = step === s.id;
@@ -478,17 +685,19 @@ export function GuidedInvoiceWizard({
               type="button"
               onClick={() => onSelectStep(s.id)}
               aria-current={isCurrent ? 'step' : undefined}
-              className={`relative py-3.5 px-2 text-center text-xs font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+              className={`relative py-3.5 px-2 text-center text-[12px] tracking-[-0.01em] transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#0F3D34] dark:focus-visible:ring-[#34D399] ${
                 isCurrent
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/50'
+                  ? 'bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] font-semibold'
+                  : 'text-[#5C6761] dark:text-[#9CA9A3] font-medium hover:text-[#0F3D34] dark:hover:text-[#F2F4F1]'
               }`}
             >
               <span className="block truncate">{s.title}</span>
               {isCurrent && (
-                <span
+                <motion.span
+                  layoutId="wizard-active-step-bar"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
                   aria-hidden="true"
-                  className="absolute inset-x-0 bottom-0 h-0.5 bg-slate-900 dark:bg-white"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-[#0F3D34] dark:bg-[#34D399]"
                 />
               )}
               {!isCurrent && isCompleted && (
@@ -500,24 +709,62 @@ export function GuidedInvoiceWizard({
       </nav>
 
       {/* Step Content */}
-      <div className="p-6 sm:p-7 space-y-6">
+      <div className="p-5 sm:p-6 space-y-6">
         {/* STEP 1: YOUR BANK & IDENTITY */}
         {step === 1 && (
-          <div className="space-y-6">
-            <div>
-              <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
-                Where should clients pay you?
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Add your bank details and brand logo once. Saved to your profile for future invoices.
-              </p>
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-[22px] font-medium tracking-[-0.02em] text-[#0F3D34] dark:text-[#F2F4F1]">
+                  Where should clients pay you?
+                </h2>
+                <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+                  Save your account details once to reuse across every invoice. Numbers stay masked by default.
+                </p>
+              </div>
+              {onOpenVault && (
+                <button
+                  type="button"
+                  onClick={onOpenVault}
+                  className="min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#2E3834] dark:text-[#C9D3CE] border border-zinc-200 dark:border-[#2B4038] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] rounded-md cursor-pointer whitespace-nowrap"
+                >
+                  <Lock className="w-3 h-3" aria-hidden="true" />
+                  Vault{savedPayoutProfiles.length > 0 ? ` (${savedPayoutProfiles.length})` : ''}
+                </button>
+              )}
             </div>
 
+            {/* Reusable Saved Payout Profiles Switcher */}
+            {savedPayoutProfiles.length > 0 && onApplyPayoutProfile && (
+              <div className="pb-4 border-b border-[#DDD9CC] dark:border-[#20302A] space-y-2">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C6761] dark:text-[#9CA9A3]">
+                  Saved Accounts — Click to Fill
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {savedPayoutProfiles.map((profile) => (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      onClick={() => onApplyPayoutProfile(profile)}
+                      className="min-h-[32px] inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 dark:border-[#2B4038] bg-[#EBE7DC]/60 dark:bg-[#15221E] text-[#141917] dark:text-[#E5EBE7] hover:border-[#0F3D34] dark:hover:border-[#34D399] transition-colors cursor-pointer"
+                    >
+                      <span>{profile.label}</span>
+                      {profile.bank.accountNumber && (
+                        <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                          {maskAccountNumber(profile.bank.accountNumber)}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Dedicated Visible Logo Upload & Preview Box */}
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
+            <div className="py-3.5 border-y border-[#DDD9CC] dark:border-[#20302A] flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 {invoice.sender.logoDataUrl ? (
-                  <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 dark:border-slate-700 p-1 flex items-center justify-center shrink-0">
+                  <div className="w-14 h-14 rounded-md bg-white border border-[#DDD9CC] dark:border-[#20302A] p-1 flex items-center justify-center shrink-0">
                     <img
                       src={invoice.sender.logoDataUrl}
                       alt="Uploaded brand logo preview"
@@ -525,15 +772,15 @@ export function GuidedInvoiceWizard({
                     />
                   </div>
                 ) : (
-                  <div className="w-14 h-14 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 shrink-0">
+                  <div className="w-14 h-14 rounded-md bg-white dark:bg-[#111B18] border border-dashed border-[#C9C4B4] dark:border-[#2B4038] flex items-center justify-center text-zinc-400 shrink-0">
                     <ImageIcon className="w-5 h-5" aria-hidden="true" />
                   </div>
                 )}
                 <div>
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  <p className="text-xs font-semibold text-[#141917] dark:text-[#F2F4F1]">
                     Brand / Studio Logo
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
                     {invoice.sender.logoDataUrl
                       ? 'Active on your invoice header & PDF export.'
                       : 'PNG, JPG, WebP, or SVG — automatically optimized.'}
@@ -547,7 +794,7 @@ export function GuidedInvoiceWizard({
               </div>
 
               <div className="flex items-center gap-2">
-                <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer">
+                <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141917] dark:text-[#F2F4F1] bg-white dark:bg-[#182621] border border-zinc-200 dark:border-[#2B4038] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] rounded-lg transition-colors cursor-pointer">
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   {isProcessingLogo
                     ? 'Processing...'
@@ -571,7 +818,7 @@ export function GuidedInvoiceWizard({
                       updateSender({ logoDataUrl: '' });
                     }}
                     aria-label="Remove logo"
-                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3] hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                     Remove
@@ -584,7 +831,7 @@ export function GuidedInvoiceWizard({
               <div className="sm:col-span-2">
                 <label
                   htmlFor="step1-sender-name"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Your Name or Business / Creator Name
                 </label>
@@ -603,7 +850,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step1-account-holder"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Bank Account Holder Name
                 </label>
@@ -622,7 +869,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step1-bank-name"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Bank Name
                 </label>
@@ -639,7 +886,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step1-account-number"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Account Number / IBAN
                 </label>
@@ -669,7 +916,7 @@ export function GuidedInvoiceWizard({
                         ? 'Show account number'
                         : 'Hide account number'
                     }
-                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-r-lg"
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 dark:focus-visible:ring-zinc-100 rounded-r-lg"
                   >
                     {hideAccountNumber ? (
                       <Eye className="w-4 h-4" aria-hidden="true" />
@@ -683,7 +930,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step1-routing-code"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Routing / IFSC / SWIFT Code
                 </label>
@@ -700,7 +947,7 @@ export function GuidedInvoiceWizard({
               <div className="sm:col-span-2">
                 <label
                   htmlFor="step1-upi"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   UPI ID / PayPal / Zelle Handle (Optional)
                 </label>
@@ -714,26 +961,66 @@ export function GuidedInvoiceWizard({
                 />
               </div>
 
+              <div className="sm:col-span-2">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="step1-payment-link"
+                    className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE]"
+                  >
+                    Direct Payment Link — PayPal, Wise, or Bank Page (Optional)
+                  </label>
+                  {onOpenPayments && (
+                    <button
+                      type="button"
+                      onClick={onOpenPayments}
+                      className="text-[11px] font-medium text-[#0F3D34] dark:text-[#F2F4F1] hover:underline cursor-pointer"
+                    >
+                      Payments &amp; Receipts
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="step1-payment-link"
+                  type="url"
+                  value={invoice.paymentLink || ''}
+                  onChange={(e) =>
+                    onChangeInvoice({
+                      ...invoice,
+                      paymentLink: e.target.value,
+                      updatedAt: new Date().toISOString(),
+                    })
+                  }
+                  placeholder="https://paypal.me/yourstudio or https://wise.com/pay/..."
+                  className={inputClass}
+                />
+                {!paymentLinkInputValid && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400" role="alert">
+                    Enter a valid https:// payment link URL.
+                  </p>
+                )}
+              </div>
+
               {/* Payment QR Code Controls & Live Preview */}
-              <div className="sm:col-span-2 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5">
+              <div className="sm:col-span-2 p-4 rounded-md bg-zinc-50 dark:bg-[#182621]/60 border border-[#DDD9CC] dark:border-[#20302A] space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <QrCode
-                      className="w-4 h-4 text-slate-600 dark:text-slate-300"
+                      className="w-4 h-4 text-zinc-600 dark:text-zinc-300"
                       aria-hidden="true"
                     />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <span className="text-xs font-semibold text-[#141917] dark:text-[#F2F4F1]">
                       Payment QR Code on Invoice
                     </span>
                   </div>
                   <div
                     role="group"
                     aria-label="Payment QR code mode"
-                    className="inline-flex p-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                    className="inline-flex flex-wrap p-0.5 bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg"
                   >
                     {(
                       [
-                        { id: 'auto', label: 'Auto from UPI' },
+                        { id: 'auto', label: 'Auto UPI' },
+                        { id: 'payment-link', label: 'Link QR' },
                         { id: 'upload', label: 'Upload QR' },
                         { id: 'none', label: 'Off' },
                       ] as Array<{ id: QrMode; label: string }>
@@ -745,8 +1032,8 @@ export function GuidedInvoiceWizard({
                         onClick={() => updateBank({ qrMode: mode.id })}
                         className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                           invoice.bank.qrMode === mode.id
-                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            ? 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F]'
+                            : 'text-[#49544F] dark:text-[#9CA9A3] hover:text-zinc-900 dark:hover:text-white'
                         }`}
                       >
                         {mode.label}
@@ -755,10 +1042,49 @@ export function GuidedInvoiceWizard({
                   </div>
                 </div>
 
+                {invoice.bank.qrMode === 'payment-link' && (
+                  <div className="flex items-center gap-3.5">
+                    {safePaymentLink && step1QrDataUrl ? (
+                      <div className="w-16 h-16 rounded-lg bg-white border border-zinc-200 p-1 flex items-center justify-center shrink-0">
+                        <img
+                          src={step1QrDataUrl}
+                          alt="Online payment link QR preview"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-16 h-16 rounded-lg bg-white dark:bg-[#111B18] border border-dashed border-[#C9C4B4] dark:border-[#2B4038] flex items-center justify-center text-zinc-400 shrink-0">
+                        <QrCode className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                    )}
+                    <div className="text-xs space-y-1">
+                      {safePaymentLink ? (
+                        <>
+                          <p className="font-semibold text-[#141917] dark:text-[#F2F4F1]">
+                            Scannable checkout link QR ready
+                          </p>
+                          <p className="text-[#5C6761] dark:text-[#9CA9A3]">
+                            Scanning opens your HTTPS payment link directly on the client&apos;s phone.
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="font-medium text-[#2E3834] dark:text-[#E5EBE7]">
+                            Waiting for an HTTPS payment link
+                          </p>
+                          <p className="text-[#5C6761] dark:text-[#9CA9A3]">
+                            Paste a Stripe, Razorpay, PayPal, or Wise URL above—or generate one from Payments.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {invoice.bank.qrMode === 'auto' && (
                   <div className="flex items-center gap-3.5">
                     {detectedUpiId && step1QrDataUrl ? (
-                      <div className="w-16 h-16 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0">
+                      <div className="w-16 h-16 rounded-lg bg-white border border-zinc-200 p-1 flex items-center justify-center shrink-0">
                         <img
                           src={step1QrDataUrl}
                           alt={`UPI QR preview for ${detectedUpiId}`}
@@ -766,17 +1092,17 @@ export function GuidedInvoiceWizard({
                         />
                       </div>
                     ) : (
-                      <div className="w-16 h-16 rounded-lg bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 shrink-0">
+                      <div className="w-16 h-16 rounded-lg bg-white dark:bg-[#111B18] border border-dashed border-[#C9C4B4] dark:border-[#2B4038] flex items-center justify-center text-zinc-400 shrink-0">
                         <QrCode className="w-5 h-5" aria-hidden="true" />
                       </div>
                     )}
                     <div className="text-xs space-y-1">
                       {detectedUpiId ? (
                         <>
-                          <p className="font-semibold text-slate-800 dark:text-slate-100">
+                          <p className="font-semibold text-[#141917] dark:text-[#F2F4F1]">
                             Scannable UPI QR ready ({detectedUpiId})
                           </p>
-                          <p className="text-slate-500 dark:text-slate-400">
+                          <p className="text-[#5C6761] dark:text-[#9CA9A3]">
                             {invoice.currency === 'INR' && totals.netPayable > 0
                               ? `Pre-fills ${formatCurrency(totals.netPayable, 'INR')} net payable in GPay, PhonePe, or Paytm.`
                               : 'Clients scan to pay your UPI ID directly (INR invoices pre-fill the exact amount).'}
@@ -784,10 +1110,10 @@ export function GuidedInvoiceWizard({
                         </>
                       ) : (
                         <>
-                          <p className="font-medium text-slate-700 dark:text-slate-200">
+                          <p className="font-medium text-[#2E3834] dark:text-[#E5EBE7]">
                             Waiting for a UPI ID
                           </p>
-                          <p className="text-slate-500 dark:text-slate-400">
+                          <p className="text-[#5C6761] dark:text-[#9CA9A3]">
                             Enter a UPI ID like <span className="font-mono">maya@okaxis</span> above to auto-generate a QR code, or switch to Upload QR.
                           </p>
                         </>
@@ -800,7 +1126,7 @@ export function GuidedInvoiceWizard({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3.5">
                       {invoice.bank.qrCodeDataUrl ? (
-                        <div className="w-16 h-16 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0">
+                        <div className="w-16 h-16 rounded-lg bg-white border border-zinc-200 p-1 flex items-center justify-center shrink-0">
                           <img
                             src={invoice.bank.qrCodeDataUrl}
                             alt="Uploaded payment QR preview"
@@ -808,17 +1134,17 @@ export function GuidedInvoiceWizard({
                           />
                         </div>
                       ) : (
-                        <div className="w-16 h-16 rounded-lg bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 shrink-0">
+                        <div className="w-16 h-16 rounded-lg bg-white dark:bg-[#111B18] border border-dashed border-[#C9C4B4] dark:border-[#2B4038] flex items-center justify-center text-zinc-400 shrink-0">
                           <QrCode className="w-5 h-5" aria-hidden="true" />
                         </div>
                       )}
                       <div className="text-xs space-y-0.5">
-                        <p className="font-medium text-slate-800 dark:text-slate-100">
+                        <p className="font-medium text-[#141917] dark:text-[#F2F4F1]">
                           {invoice.bank.qrCodeDataUrl
                             ? 'Custom QR active on your invoice'
                             : 'Upload your payment QR screenshot'}
                         </p>
-                        <p className="text-slate-500 dark:text-slate-400">
+                        <p className="text-[#5C6761] dark:text-[#9CA9A3]">
                           Works with GPay, PhonePe, Paytm, Wise, or PayPal QR images.
                         </p>
                         {qrError && (
@@ -830,7 +1156,7 @@ export function GuidedInvoiceWizard({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer">
+                      <label className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141917] dark:text-[#F2F4F1] bg-white dark:bg-[#182621] border border-zinc-200 dark:border-[#2B4038] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] rounded-lg transition-colors cursor-pointer">
                         <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                         {isProcessingQr
                           ? 'Processing...'
@@ -853,7 +1179,7 @@ export function GuidedInvoiceWizard({
                             updateBank({ qrCodeDataUrl: '' });
                           }}
                           aria-label="Remove uploaded QR"
-                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3] hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" aria-hidden="true" />
                           Remove
@@ -864,7 +1190,7 @@ export function GuidedInvoiceWizard({
                 )}
 
                 {invoice.bank.qrMode === 'none' && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
                     QR code is hidden from the invoice preview and PDF export.
                   </p>
                 )}
@@ -872,12 +1198,12 @@ export function GuidedInvoiceWizard({
             </div>
 
             {/* Extra Sender Details Disclosure */}
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-4">
+            <div className="pt-2 border-t border-zinc-200/70 dark:border-[#20302A] space-y-4">
               <button
                 type="button"
                 onClick={() => setShowExtraSender((v) => !v)}
                 aria-expanded={showExtraSender}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#49544F] dark:text-[#9CA9A3] hover:text-zinc-900 dark:hover:text-white cursor-pointer"
               >
                 {showExtraSender ? (
                   <ChevronUp className="w-4 h-4" aria-hidden="true" />
@@ -892,7 +1218,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step1-sender-email"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Your Email
                     </label>
@@ -908,7 +1234,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step1-sender-tagline"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Tagline / Role
                     </label>
@@ -926,7 +1252,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step1-sender-social"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Social Handle / Website
                     </label>
@@ -944,7 +1270,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step1-sender-tax"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Tax ID / GSTIN / EIN
                     </label>
@@ -960,7 +1286,7 @@ export function GuidedInvoiceWizard({
                   <div className="sm:col-span-2">
                     <label
                       htmlFor="step1-sender-address"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Your Address
                     </label>
@@ -979,23 +1305,29 @@ export function GuidedInvoiceWizard({
               )}
             </div>
 
-            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-400">
-              <Lock
-                className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-              <p>
-                Your bank details stay private to your signed-in account or strictly on this device—never shared with other users.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#DDD9CC] dark:border-[#20302A] text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Owner-only private vault · account numbers masked by default.
+              </span>
+              {onOpenVault && (
+                <button
+                  type="button"
+                  onClick={onOpenVault}
+                  className="font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline underline-offset-2 cursor-pointer"
+                >
+                  Save or manage accounts
+                </button>
+              )}
             </div>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => onSaveBankDefaults()}
-                className="min-h-[42px] px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[38px] px-4 py-2 text-[13px] font-medium text-[#141917] dark:text-[#E5EBE7] border border-[#C9C4B4] dark:border-[#2B4038] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] rounded-md transition-colors cursor-pointer"
               >
-                Save Defaults
+                Save to Profile
               </button>
               <button
                 type="button"
@@ -1003,7 +1335,7 @@ export function GuidedInvoiceWizard({
                   onSaveBankDefaults({ fromNextButton: true });
                   onSelectStep(2);
                 }}
-                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-2 px-5 py-2 text-[13px] font-medium text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-md transition-colors cursor-pointer"
               >
                 Next: Client Details
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -1017,10 +1349,10 @@ export function GuidedInvoiceWizard({
           <div className="space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
+                <h2 className="text-xl font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                   Who is this invoice for?
                 </h2>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
                   We automatically detect emails and WhatsApp numbers from any field here.
                 </p>
               </div>
@@ -1031,7 +1363,7 @@ export function GuidedInvoiceWizard({
                   setParseFeedback(null);
                 }}
                 aria-expanded={showBriefParser}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 hover:text-blue-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] hover:text-blue-800 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 {showBriefParser ? 'Hide Auto-Fill' : 'Paste Email / DM to Auto-Fill'}
@@ -1039,10 +1371,10 @@ export function GuidedInvoiceWizard({
             </div>
 
             {showBriefParser && (
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="p-4 rounded-md bg-zinc-50 dark:bg-[#182621]/70 border border-[#DDD9CC] dark:border-[#20302A] space-y-3">
                 <label
                   htmlFor="step2-brief-paste"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE]"
                 >
                   Paste a brand brief, email signature, or WhatsApp message
                 </label>
@@ -1058,14 +1390,14 @@ export function GuidedInvoiceWizard({
                   <button
                     type="button"
                     onClick={() => setShowBriefParser(false)}
-                    className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleParseBrief}
-                    className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer"
+                    className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium text-white bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white rounded-lg transition-colors cursor-pointer"
                   >
                     Extract Contact Info
                   </button>
@@ -1074,7 +1406,7 @@ export function GuidedInvoiceWizard({
             )}
 
             {parseFeedback && (
-              <p className="text-xs text-blue-700 dark:text-blue-400 font-medium" role="status">
+              <p className="text-xs text-[#0F3D34] dark:text-[#F2F4F1] font-medium" role="status">
                 {parseFeedback}
               </p>
             )}
@@ -1083,7 +1415,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step2-client-company"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Brand or Company Name
                 </label>
@@ -1100,7 +1432,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step2-client-name"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Contact Person
                 </label>
@@ -1117,7 +1449,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step2-client-email"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Client Email
                 </label>
@@ -1134,7 +1466,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step2-client-phone"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   WhatsApp / Phone Number
                 </label>
@@ -1151,7 +1483,7 @@ export function GuidedInvoiceWizard({
               <div className="sm:col-span-2">
                 <label
                   htmlFor="step2-client-address"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Billing Address (Optional)
                 </label>
@@ -1166,11 +1498,11 @@ export function GuidedInvoiceWizard({
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="pt-4 border-t border-zinc-200/70 dark:border-[#20302A] flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => onSelectStep(1)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-[#EBE7DC] dark:bg-[#182621] hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                 Back
@@ -1178,7 +1510,7 @@ export function GuidedInvoiceWizard({
               <button
                 type="button"
                 onClick={() => onSelectStep(3)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-lg transition-colors cursor-pointer"
               >
                 Next: Deliverables
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -1191,10 +1523,10 @@ export function GuidedInvoiceWizard({
         {step === 3 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
+              <h2 className="text-xl font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                 What did you deliver?
               </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
                 Set your invoice number, currency, and line items. The preview updates live as you type.
               </p>
             </div>
@@ -1203,7 +1535,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step3-inv-number"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Invoice #
                 </label>
@@ -1225,7 +1557,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step3-currency"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Currency
                 </label>
@@ -1251,7 +1583,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step3-issue-date"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Issued
                 </label>
@@ -1269,7 +1601,7 @@ export function GuidedInvoiceWizard({
               <div>
                 <label
                   htmlFor="step3-due-date"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                 >
                   Due Date
                 </label>
@@ -1288,7 +1620,7 @@ export function GuidedInvoiceWizard({
             <div>
               <label
                 htmlFor="step3-project-title"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
               >
                 Project or Campaign Name (Optional)
               </label>
@@ -1307,13 +1639,13 @@ export function GuidedInvoiceWizard({
             {/* Line Items */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <span className="text-xs font-semibold text-[#2E3834] dark:text-[#C9D3CE]">
                   Deliverables / Line Items
                 </span>
                 <button
                   type="button"
                   onClick={addItem}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] bg-[#EBE7DC] dark:bg-[#182621] hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   Add Deliverable
@@ -1325,7 +1657,7 @@ export function GuidedInvoiceWizard({
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 space-y-3"
+                    className="p-4 rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-zinc-50/60 dark:bg-[#182621]/40 space-y-3"
                   >
                     <div className="flex items-start gap-2">
                       <div className="flex-1 space-y-2">
@@ -1349,7 +1681,7 @@ export function GuidedInvoiceWizard({
                             updateItem(item.id, { details: e.target.value })
                           }
                           placeholder="Optional detail (usage rights, hours, dimensions)"
-                          className="w-full min-h-[34px] px-3 py-1 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                          className="w-full min-h-[34px] px-3 py-1 text-xs bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#2E3834] dark:text-[#C9D3CE] placeholder:text-zinc-400 focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                         />
                       </div>
 
@@ -1357,7 +1689,7 @@ export function GuidedInvoiceWizard({
                         type="button"
                         onClick={() => removeItem(item.id)}
                         aria-label={`Remove deliverable ${idx + 1}`}
-                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition-colors cursor-pointer"
+                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -1367,7 +1699,7 @@ export function GuidedInvoiceWizard({
                       <div>
                         <label
                           htmlFor={`step3-qty-${item.id}`}
-                          className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          className="block text-[11px] font-medium text-[#49544F] dark:text-[#9CA9A3] mb-1"
                         >
                           Qty
                         </label>
@@ -1392,7 +1724,7 @@ export function GuidedInvoiceWizard({
                       <div>
                         <label
                           htmlFor={`step3-rate-${item.id}`}
-                          className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                          className="block text-[11px] font-medium text-[#49544F] dark:text-[#9CA9A3] mb-1"
                         >
                           Rate
                         </label>
@@ -1415,10 +1747,10 @@ export function GuidedInvoiceWizard({
                       </div>
 
                       <div className="text-right pb-2">
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="block text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
                           Total
                         </span>
-                        <span className="text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-white">
+                        <span className="text-sm font-semibold font-mono tabular-nums text-[#0F3D34] dark:text-[#F2F4F1]">
                           {formatCurrency(amount, invoice.currency)}
                         </span>
                       </div>
@@ -1429,13 +1761,13 @@ export function GuidedInvoiceWizard({
             </div>
 
             {/* Dedicated GST, Tax & TDS Section */}
-            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-4">
+            <div className="p-4 rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-zinc-50/70 dark:bg-[#182621]/40 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  <span className="block text-xs font-semibold text-[#141917] dark:text-[#F2F4F1]">
                     Taxes, GST &amp; TDS
                   </span>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
                     Add standard tax, Indian GST (CGST+SGST / IGST), or client TDS withholding.
                   </p>
                 </div>
@@ -1443,7 +1775,7 @@ export function GuidedInvoiceWizard({
                 <div
                   role="group"
                   aria-label="Tax calculation mode"
-                  className="inline-flex p-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  className="inline-flex p-0.5 bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg"
                 >
                   {(
                     [
@@ -1467,8 +1799,8 @@ export function GuidedInvoiceWizard({
                       }
                       className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                         invoice.taxMode === mode.id
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F]'
+                          : 'text-[#49544F] dark:text-[#9CA9A3] hover:text-zinc-900 dark:hover:text-white'
                       }`}
                     >
                       {mode.label}
@@ -1482,7 +1814,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step3-tax-rate"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Tax Rate (%)
                     </label>
@@ -1505,7 +1837,7 @@ export function GuidedInvoiceWizard({
                       className={`${compactInputClass} font-mono tabular-nums`}
                     />
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 pb-2">
+                  <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] pb-2">
                     Switch to <span className="font-medium">GST (India)</span> for CGST+SGST or IGST breakdown.
                   </p>
                 </div>
@@ -1513,7 +1845,7 @@ export function GuidedInvoiceWizard({
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      <span className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5">
                         Supply Type
                       </span>
                       <div
@@ -1536,8 +1868,8 @@ export function GuidedInvoiceWizard({
                             }
                             className={`px-2.5 py-2 text-left rounded-lg border transition-colors cursor-pointer ${
                               invoice.gstRegime === opt.id
-                                ? 'border-slate-900 dark:border-white bg-white dark:bg-slate-900 text-slate-900 dark:text-white'
-                                : 'border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/50 text-slate-600 dark:text-slate-400'
+                                ? 'border-zinc-900 dark:border-white bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1]'
+                                : 'border-[#DDD9CC] dark:border-[#20302A] bg-white/60 dark:bg-[#111B18]/50 text-[#49544F] dark:text-[#9CA9A3]'
                             }`}
                           >
                             <span className="block text-xs font-semibold">
@@ -1554,7 +1886,7 @@ export function GuidedInvoiceWizard({
                     <div>
                       <label
                         htmlFor="step3-tax-rate"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                       >
                         GST Slab (%)
                       </label>
@@ -1568,8 +1900,8 @@ export function GuidedInvoiceWizard({
                             }
                             className={`min-h-[34px] px-2.5 py-1 text-xs font-mono font-medium rounded-lg border transition-colors cursor-pointer ${
                               invoice.taxRate === slab
-                                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent'
-                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                ? 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] border-transparent'
+                                : 'bg-white dark:bg-[#111B18] text-[#2E3834] dark:text-[#C9D3CE] border-[#DDD9CC] dark:border-[#20302A]'
                             }`}
                           >
                             {slab}%
@@ -1592,7 +1924,7 @@ export function GuidedInvoiceWizard({
                               ),
                             })
                           }
-                          className="w-16 min-h-[34px] px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+                          className="w-16 min-h-[34px] px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                         />
                       </div>
                     </div>
@@ -1601,7 +1933,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step3-gstin"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
                     >
                       Your GSTIN (Optional — printed on header)
                     </label>
@@ -1620,7 +1952,7 @@ export function GuidedInvoiceWizard({
               )}
 
               {/* TDS Toggle & Rate */}
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="pt-3 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-3">
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input
                     id="step3-tds-toggle"
@@ -1636,13 +1968,13 @@ export function GuidedInvoiceWizard({
                             : invoice.tdsRate,
                       })
                     }
-                    className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-slate-900 cursor-pointer"
+                    className="mt-0.5 w-4 h-4 rounded border-[#C9C4B4] dark:border-[#2B4038] text-zinc-900 cursor-pointer"
                   />
                   <span>
-                    <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <span className="block text-xs font-semibold text-[#141917] dark:text-[#F2F4F1]">
                       Client deducts TDS (Tax Deducted at Source)
                     </span>
-                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="block text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
                       Calculated on your pre-GST fee; client deposits TDS against your PAN.
                     </span>
                   </span>
@@ -1663,15 +1995,15 @@ export function GuidedInvoiceWizard({
                         }
                         className={`min-h-[32px] px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
                           invoice.tdsRate === preset.rate
-                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent'
-                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            ? 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] border-transparent'
+                            : 'bg-white dark:bg-[#111B18] text-[#2E3834] dark:text-[#C9D3CE] border-[#DDD9CC] dark:border-[#20302A]'
                         }`}
                       >
                         {preset.label}
                       </button>
                     ))}
                     <div className="inline-flex items-center gap-1.5">
-                      <label htmlFor="step3-tds-rate" className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <label htmlFor="step3-tds-rate" className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
                         Custom %:
                       </label>
                       <input
@@ -1690,7 +2022,7 @@ export function GuidedInvoiceWizard({
                             ),
                           })
                         }
-                        className="w-16 min-h-[32px] px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
+                        className="w-16 min-h-[32px] px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                       />
                     </div>
                   </div>
@@ -1698,12 +2030,12 @@ export function GuidedInvoiceWizard({
               </div>
 
               {/* Plain-English GST & TDS Instructions */}
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+              <div className="pt-2 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-2.5">
                 <button
                   type="button"
                   onClick={() => setShowTaxGuide((v) => !v)}
                   aria-expanded={showTaxGuide}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] hover:underline cursor-pointer"
                 >
                   <Info className="w-3.5 h-3.5" aria-hidden="true" />
                   {showTaxGuide
@@ -1712,9 +2044,9 @@ export function GuidedInvoiceWizard({
                 </button>
 
                 {showTaxGuide && (
-                  <div className="p-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <div className="p-3.5 rounded-lg bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] space-y-2.5 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
                     <p>
-                      <span className="font-semibold text-slate-900 dark:text-white">
+                      <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                         1. When GST applies:
                       </span>{' '}
                       Add GST only if you are GST-registered. Bill{' '}
@@ -1722,36 +2054,36 @@ export function GuidedInvoiceWizard({
                       <span className="font-medium">IGST</span> for another state or exports. Your client pays this GST to you, and you remit it to the government.
                     </p>
                     <p>
-                      <span className="font-semibold text-slate-900 dark:text-white">
+                      <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                         2. How TDS works:
                       </span>{' '}
                       Business clients deduct TDS (typically <span className="font-medium">10% under Sec 194J</span> for creators/consultants, or <span className="font-medium">1–2% under Sec 194C</span> for contractors) strictly on your{' '}
                       <span className="font-medium">pre-GST base fee</span>—never on top of GST—and deposit it against your PAN (claimable in Form 26AS / AIS).
                     </p>
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+                    <div className="pt-2 border-t border-zinc-200/70 dark:border-[#20302A] grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
                       <div>
-                        <span className="block text-slate-400 font-sans">Base Fee</span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="block text-zinc-400 font-sans">Base Fee</span>
+                        <span className="font-semibold text-[#141917] dark:text-[#E5EBE7]">
                           {formatCurrency(totals.taxableAmount, invoice.currency)}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-slate-400 font-sans">
+                        <span className="block text-zinc-400 font-sans">
                           + {invoice.taxMode === 'gst' ? 'GST' : 'Tax'}
                         </span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="font-semibold text-[#141917] dark:text-[#E5EBE7]">
                           {formatCurrency(totals.taxAmount, invoice.currency)}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-slate-400 font-sans">− TDS</span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="block text-zinc-400 font-sans">− TDS</span>
+                        <span className="font-semibold text-[#141917] dark:text-[#E5EBE7]">
                           {formatCurrency(totals.tdsAmount, invoice.currency)}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-slate-400 font-sans">Net to Bank</span>
-                        <span className="font-bold text-blue-700 dark:text-blue-400">
+                        <span className="block text-zinc-400 font-sans">Net to Bank</span>
+                        <span className="font-bold text-[#0F3D34] dark:text-[#F2F4F1]">
                           {formatCurrency(totals.netPayable, invoice.currency)}
                         </span>
                       </div>
@@ -1762,12 +2094,12 @@ export function GuidedInvoiceWizard({
             </div>
 
             {/* Optional Discount, Terms & Notes Disclosure */}
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-4">
+            <div className="pt-2 border-t border-zinc-200/70 dark:border-[#20302A] space-y-4">
               <button
                 type="button"
                 onClick={() => setShowDiscountAndNotes((v) => !v)}
                 aria-expanded={showDiscountAndNotes}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#49544F] dark:text-[#9CA9A3] hover:text-zinc-900 dark:hover:text-white cursor-pointer"
               >
                 {showDiscountAndNotes ? (
                   <ChevronUp className="w-4 h-4" aria-hidden="true" />
@@ -1783,7 +2115,7 @@ export function GuidedInvoiceWizard({
                     <div>
                       <label
                         htmlFor="step3-discount-type"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                       >
                         Discount Type
                       </label>
@@ -1805,7 +2137,7 @@ export function GuidedInvoiceWizard({
                     <div>
                       <label
                         htmlFor="step3-discount-val"
-                        className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                        className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                       >
                         Discount
                       </label>
@@ -1832,7 +2164,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step3-terms"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Payment Terms
                     </label>
@@ -1854,7 +2186,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step3-notes"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
                     >
                       Notes
                     </label>
@@ -1873,11 +2205,11 @@ export function GuidedInvoiceWizard({
               )}
             </div>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="pt-4 border-t border-zinc-200/70 dark:border-[#20302A] flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => onSelectStep(2)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-[#EBE7DC] dark:bg-[#182621] hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                 Back
@@ -1885,7 +2217,7 @@ export function GuidedInvoiceWizard({
               <button
                 type="button"
                 onClick={() => onSelectStep(4)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-lg transition-colors cursor-pointer"
               >
                 Next: Pick Template
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -1898,53 +2230,78 @@ export function GuidedInvoiceWizard({
         {step === 4 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
+              <h2 className="text-xl font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                 Pick a design &amp; send the invoice
               </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
                 Choose a layout, customize your palette, and export or send the actual invoice PDF/image.
               </p>
             </div>
 
-            {/* 8 Architecturally Distinct Templates */}
+            {/* 24 Architecturally Distinct Templates */}
             <div className="space-y-2.5">
-              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Design Template (8 Layouts)
-              </span>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#2E3834] dark:text-[#C9D3CE]">
+                  Design Template ({TEMPLATE_OPTIONS.length} Layouts)
+                </span>
+                {onOpenTemplatesGallery && (
+                  <button
+                    type="button"
+                    onClick={onOpenTemplatesGallery}
+                    className="text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline decoration-zinc-300 dark:decoration-zinc-700 underline-offset-2 hover:underline cursor-pointer"
+                  >
+                    Browse full gallery
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2 max-h-[296px] overflow-y-auto pr-1">
                 {TEMPLATE_OPTIONS.map((tpl) => {
                   const isSelected = invoice.templateId === tpl.id;
                   return (
                     <button
                       key={tpl.id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const isDarkTpl =
+                          tpl.id === 'nocturne' ||
+                          tpl.id === 'cyber-neon' ||
+                          tpl.id === 'retro-arcade' ||
+                          tpl.id === 'acid-zine';
+                        const wasDarkTpl =
+                          invoice.templateId === 'nocturne' ||
+                          invoice.templateId === 'cyber-neon' ||
+                          invoice.templateId === 'retro-arcade' ||
+                          invoice.templateId === 'acid-zine';
                         onChangeInvoice({
                           ...invoice,
                           templateId: tpl.id as TemplateId,
-                          surfaceTone: tpl.id === 'nocturne' ? 'dark' : invoice.surfaceTone === 'dark' && invoice.templateId === 'nocturne' ? 'light' : invoice.surfaceTone,
-                        })
-                      }
+                          surfaceTone: isDarkTpl
+                            ? 'dark'
+                            : wasDarkTpl
+                            ? 'light'
+                            : invoice.surfaceTone,
+                        });
+                      }}
                       aria-pressed={isSelected}
-                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-2 ${
+                      className={`text-left p-2.5 rounded-md border transition-colors cursor-pointer space-y-1.5 ${
                         isSelected
-                          ? 'border-slate-900 dark:border-white bg-slate-50 dark:bg-slate-800'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
+                          ? 'border-zinc-900 dark:border-white bg-zinc-50 dark:bg-[#182621]'
+                          : 'border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] hover:border-zinc-300 dark:hover:border-zinc-700'
                       }`}
                     >
                       <TemplateMiniWireframe id={tpl.id} />
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        <span className="text-xs font-semibold text-[#0F3D34] dark:text-[#F2F4F1] truncate">
                           {tpl.name}
                         </span>
                         {isSelected && (
                           <Check
-                            className="w-3.5 h-3.5 text-slate-900 dark:text-white shrink-0"
+                            className="w-3.5 h-3.5 text-[#0F3D34] dark:text-[#F2F4F1] shrink-0"
                             aria-hidden="true"
                           />
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                      <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] line-clamp-1">
                         {tpl.audience}
                       </p>
                     </button>
@@ -1956,13 +2313,13 @@ export function GuidedInvoiceWizard({
             {/* Full Color Theme Picker + Surface Tone */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <span className="text-xs font-semibold text-[#2E3834] dark:text-[#C9D3CE]">
                   Brand Palette &amp; Sheet Tone
                 </span>
                 <div
                   role="group"
                   aria-label="Invoice sheet tone"
-                  className="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                  className="inline-flex p-0.5 bg-[#EBE7DC] dark:bg-[#182621] rounded-lg"
                 >
                   <button
                     type="button"
@@ -1970,9 +2327,12 @@ export function GuidedInvoiceWizard({
                       onChangeInvoice({ ...invoice, surfaceTone: 'light' })
                     }
                     className={`px-2.5 py-1 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
-                      invoice.surfaceTone === 'light' && invoice.templateId !== 'nocturne'
-                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                      invoice.surfaceTone === 'light' &&
+                      invoice.templateId !== 'nocturne' &&
+                      invoice.templateId !== 'cyber-neon' &&
+                      invoice.templateId !== 'retro-arcade'
+                        ? 'bg-white dark:bg-[#182621] text-[#0F3D34] dark:text-[#F2F4F1] shadow-xs'
+                        : 'text-[#49544F] dark:text-[#9CA9A3]'
                     }`}
                   >
                     Light Sheet
@@ -1983,9 +2343,12 @@ export function GuidedInvoiceWizard({
                       onChangeInvoice({ ...invoice, surfaceTone: 'dark' })
                     }
                     className={`px-2.5 py-1 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
-                      invoice.surfaceTone === 'dark' || invoice.templateId === 'nocturne'
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                      invoice.surfaceTone === 'dark' ||
+                      invoice.templateId === 'nocturne' ||
+                      invoice.templateId === 'cyber-neon' ||
+                      invoice.templateId === 'retro-arcade'
+                        ? 'bg-zinc-900 text-white shadow-xs'
+                        : 'text-[#49544F] dark:text-[#9CA9A3]'
                     }`}
                   >
                     Dark Sheet
@@ -1993,50 +2356,63 @@ export function GuidedInvoiceWizard({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {(Object.keys(ACCENT_COLORS) as Array<Exclude<AccentColorId, 'custom'>>).map(
-                  (key) => {
-                    const swatch = ACCENT_COLORS[key];
-                    const selected = invoice.accentColor === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() =>
-                          onChangeInvoice({
-                            ...invoice,
-                            accentColor: key,
-                            customAccentHex: swatch.primaryHex,
-                          })
-                        }
-                        aria-pressed={selected}
-                        className={`min-h-[36px] inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                          selected
-                            ? 'border-slate-900 dark:border-white bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300'
-                        }`}
+              <div className="grid grid-cols-6 sm:grid-cols-8 gap-2">
+                {CURATED_SWATCHES.map((swatch) => {
+                  const selected =
+                    invoice.customAccentHex.toUpperCase() === swatch.hex.toUpperCase() ||
+                    (swatch.accentId !== 'custom' && invoice.accentColor === swatch.accentId);
+                  return (
+                    <button
+                      key={`${swatch.accentId}-${swatch.hex}`}
+                      type="button"
+                      onClick={() =>
+                        onChangeInvoice({
+                          ...invoice,
+                          accentColor: swatch.accentId,
+                          customAccentHex: swatch.hex,
+                        })
+                      }
+                      title={swatch.label}
+                      aria-label={`Color ${swatch.label}`}
+                      aria-pressed={selected}
+                      className={`group flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-[#0F3D34] dark:border-[#34D399] bg-[#E5ECE8]/50 dark:bg-[#182621]'
+                          : 'border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] hover:border-[#0F3D34]/40'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-6 h-6 rounded-full border border-black/15 flex items-center justify-center"
+                        style={{ backgroundColor: swatch.hex }}
                       >
-                        <span
-                          aria-hidden="true"
-                          className="w-3 h-3 rounded-full border border-black/15"
-                          style={{ backgroundColor: swatch.primaryHex }}
-                        />
-                        {swatch.label}
-                      </button>
-                    );
-                  }
-                )}
+                        {selected && (
+                          <Check
+                            className="w-3 h-3"
+                            style={{ color: getContrastingTextHex(swatch.hex) }}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                      <span className="text-[9px] leading-none text-[#49544F] dark:text-[#9CA9A3] truncate w-full text-center">
+                        {swatch.label.split(' ')[1] || swatch.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 {/* Custom Hex Color Picker */}
                 <label
-                  className={`min-h-[36px] inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                  className={`min-h-[34px] inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     invoice.accentColor === 'custom'
-                      ? 'border-slate-900 dark:border-white bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                      ? 'border-[#0F3D34] dark:border-[#34D399] bg-zinc-50 dark:bg-[#182621] text-[#0F3D34] dark:text-[#F2F4F1]'
+                      : 'border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] text-[#2E3834] dark:text-[#C9D3CE]'
                   }`}
                 >
                   <Palette className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Custom</span>
+                  <span>Custom hex</span>
                   <input
                     type="color"
                     aria-label="Pick custom invoice color"
@@ -2053,71 +2429,244 @@ export function GuidedInvoiceWizard({
                   <span className="font-mono text-[11px]">{activeHex}</span>
                 </label>
               </div>
+
+              {/* Document UI & Typography Options */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+                <div className="space-y-1">
+                  <label htmlFor="step4-font-style" className="block text-[11px] font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+                    Typography
+                  </label>
+                  <select
+                    id="step4-font-style"
+                    value={invoice.fontStyle || 'sans'}
+                    onChange={(e) =>
+                      onChangeInvoice({
+                        ...invoice,
+                        fontStyle: e.target.value as InvoiceFontStyle,
+                        updatedAt: new Date().toISOString(),
+                      })
+                    }
+                    className="w-full min-h-[34px] px-2 py-1 text-xs font-medium bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                  >
+                    <option value="sans">Modern Sans</option>
+                    <option value="serif">Editorial Serif</option>
+                    <option value="mono">Technical Mono</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="step4-density" className="block text-[11px] font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+                    Spacing
+                  </label>
+                  <select
+                    id="step4-density"
+                    value={invoice.sheetDensity || 'balanced'}
+                    onChange={(e) =>
+                      onChangeInvoice({
+                        ...invoice,
+                        sheetDensity: e.target.value as SheetDensity,
+                        updatedAt: new Date().toISOString(),
+                      })
+                    }
+                    className="w-full min-h-[34px] px-2 py-1 text-xs font-medium bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                  >
+                    <option value="airy">Airy</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="compact">Compact</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="step4-corners" className="block text-[11px] font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+                    Corners
+                  </label>
+                  <select
+                    id="step4-corners"
+                    value={invoice.cornerStyle || 'rounded'}
+                    onChange={(e) =>
+                      onChangeInvoice({
+                        ...invoice,
+                        cornerStyle: e.target.value as CornerStyle,
+                        updatedAt: new Date().toISOString(),
+                      })
+                    }
+                    className="w-full min-h-[34px] px-2 py-1 text-xs font-medium bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                  >
+                    <option value="rounded">Soft Rounded</option>
+                    <option value="sharp">Sharp Print</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="step4-accent-bar" className="block text-[11px] font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+                    Top Accent Bar
+                  </label>
+                  <button
+                    id="step4-accent-bar"
+                    type="button"
+                    onClick={() =>
+                      onChangeInvoice({
+                        ...invoice,
+                        showAccentBar: invoice.showAccentBar === false ? true : false,
+                        updatedAt: new Date().toISOString(),
+                      })
+                    }
+                    aria-pressed={invoice.showAccentBar !== false}
+                    className={`w-full min-h-[34px] px-2.5 py-1 text-xs font-medium rounded-md border cursor-pointer transition-colors ${
+                      invoice.showAccentBar !== false
+                        ? 'border-[#0F3D34] dark:border-[#34D399] bg-[#E5ECE8]/60 dark:bg-[#182621] text-[#0F3D34] dark:text-[#F2F4F1]'
+                        : 'border-[#DDD9CC] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#5C6761] dark:text-[#9CA9A3]'
+                    }`}
+                  >
+                    {invoice.showAccentBar !== false ? 'Shown' : 'Hidden'}
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <hr className="border-slate-100 dark:border-slate-800" />
+            <hr className="border-zinc-200/70 dark:border-[#20302A]" />
 
-            {/* Export PDF + Share + Save */}
+            {/* PRIMARY ACTION: Save to Saved Invoices */}
             <div className="space-y-3">
-              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Save to Device &amp; App History
+              <span className="block text-xs font-semibold text-[#2E3834] dark:text-[#C9D3CE]">
+                Save to Your Invoices
               </span>
-              <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onSaveInvoiceToHistory}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-lg transition-colors cursor-pointer shadow-sm"
+              >
+                <BookmarkPlus className="w-4 h-4" aria-hidden="true" />
+                Save Invoice to Saved Invoices
+              </button>
+              <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
+                Register this invoice first so you can revisit it anytime, track partial or full payments, turn on auto-reminders, or manually send a follow-up later.
+              </p>
+
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => void onDownloadPdf()}
                   disabled={isExportingPdf}
-                  className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  {isExportingPdf ? 'Preparing PDF...' : 'Save PDF to Device'}
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {isExportingPdf ? 'Preparing PDF...' : 'Download PDF'}
                 </button>
                 <button
                   type="button"
                   onClick={() => void onSharePdfFile()}
                   disabled={isExportingPdf}
                   title="Share or save PDF to Apple Files / iCloud Drive"
-                  className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Share2 className="w-4 h-4" aria-hidden="true" />
-                  Share / iCloud
+                  <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Share
                 </button>
                 <button
                   type="button"
                   onClick={onPrintPdf}
-                  className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                   Print
                 </button>
-                <button
-                  type="button"
-                  onClick={onSaveInvoiceToHistory}
-                  className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <BookmarkPlus className="w-4 h-4" aria-hidden="true" />
-                  Save
-                </button>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Saves to your device storage automatically. On iPhone/Mac, tap Share / iCloud to store straight into Apple Files / iCloud Drive.
-              </p>
             </div>
 
-            <hr className="border-slate-100 dark:border-slate-800" />
+            <hr className="border-zinc-200/70 dark:border-[#20302A]" />
+
+            {/* Payments & Direct Link */}
+            <div className="p-4 rounded-md bg-zinc-50 dark:bg-[#182621]/50 border border-[#DDD9CC] dark:border-[#20302A] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-[#2E3834] dark:text-[#C9D3CE]" aria-hidden="true" />
+                  <span className="text-xs font-semibold text-[#141917] dark:text-[#F2F4F1]">
+                    Direct Payment Link &amp; Receipts
+                  </span>
+                </div>
+                {onOpenPayments && (
+                  <button
+                    type="button"
+                    onClick={onOpenPayments}
+                    className="text-xs font-medium text-[#0F3D34] dark:text-[#34D399] hover:underline cursor-pointer"
+                  >
+                    Manage Payments
+                  </button>
+                )}
+              </div>
+
+              {safePaymentLink ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] text-xs">
+                  <span className="font-mono text-[#2E3834] dark:text-[#E5EBE7] truncate max-w-[320px]">
+                    {safePaymentLink}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={safePaymentLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[#0F3D34] dark:text-[#F2F4F1] hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      Open
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(safePaymentLink, 'email')}
+                      className="text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+                  Want to include a PayPal, Wise, or bank payment URL? Add it in Step 1 or inside Manage Payments.
+                </p>
+              )}
+            </div>
+
+            <hr className="border-zinc-200/70 dark:border-[#20302A]" />
 
             {/* Automated Invoice Dispatch via Email & WhatsApp */}
             <div className="space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Auto-Send Invoice (PDF Attached Automatically)
+                  <span className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#5C6761] dark:text-[#9CA9A3]">
+                    Automatic Delivery (No Compose Prompts)
                   </span>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Generates your PDF and dispatches it directly—no manual file attaching.
+                  <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+                    Attaches your rendered PDF and sends straight from your connected email or WhatsApp.
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                {onOpenFollowUps && (
+                  <button
+                    type="button"
+                    onClick={onOpenFollowUps}
+                    className="text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline underline-offset-2 cursor-pointer"
+                  >
+                    Follow-up schedule
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#2E3834] dark:text-[#C9D3CE]">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={automationConfig.autoSendOnFinalize}
+                    onChange={(e) =>
+                      onUpdateAutomationConfig({
+                        ...automationConfig,
+                        autoSendOnFinalize: e.target.checked,
+                      })
+                    }
+                    className="w-3.5 h-3.5 rounded border-[#C9C4B4] dark:border-[#2B4038]"
+                  />
+                  Auto-send when finalizing
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={automationConfig.enableScheduledReminders}
@@ -2127,18 +2676,18 @@ export function GuidedInvoiceWizard({
                         enableScheduledReminders: e.target.checked,
                       })
                     }
-                    className="w-3.5 h-3.5 rounded border-slate-300"
+                    className="w-3.5 h-3.5 rounded border-[#C9C4B4] dark:border-[#2B4038]"
                   />
-                  Auto-schedule follow-ups
+                  Schedule automatic reminders
                 </label>
               </div>
 
               {/* Email row */}
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="py-4 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-3">
                 <div>
                   <label
                     htmlFor="step4-email-to"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
                   >
                     Recipient Email
                   </label>
@@ -2151,7 +2700,7 @@ export function GuidedInvoiceWizard({
                     className={compactInputClass}
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     disabled={!emailValid || isExportingPdf}
@@ -2173,13 +2722,13 @@ export function GuidedInvoiceWizard({
                         });
                       }
                     }}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-40 cursor-pointer"
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors bg-zinc-900 dark:bg-zinc-100 hover:bg-[#165246] dark:hover:bg-[#6EE7B7] text-white dark:text-zinc-950 disabled:opacity-40 cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" aria-hidden="true" />
                     {automationConfig.preferredEmailEngine === 'email-api' &&
                     automationCapabilities.emailApiConfigured
-                      ? 'Auto-Send via Email API + PDF'
-                      : 'Auto-Send via Gmail + PDF'}
+                      ? 'Send Invoice + PDF Automatically'
+                      : 'Send via Gmail + PDF'}
                   </button>
                   {automationCapabilities.emailApiConfigured &&
                     automationConfig.preferredEmailEngine !== 'email-api' && (
@@ -2193,12 +2742,34 @@ export function GuidedInvoiceWizard({
                             body: emailPayload.body,
                           })
                         }
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-40 transition-colors cursor-pointer"
                       >
-                        <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                        Email API
+                        <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                        Send via Auto Email
                       </button>
                     )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyText(
+                        `Subject: ${emailPayload.subject}\n\n${emailPayload.body}`,
+                        'email'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                  >
+                    {copiedState === 'email' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        Copy text
+                      </>
+                    )}
+                  </button>
                   <button
                     type="button"
                     disabled={!emailValid || isExportingPdf}
@@ -2211,42 +2782,20 @@ export function GuidedInvoiceWizard({
                         format: 'pdf',
                       })
                     }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
                   >
-                    Mail App Fallback
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void copyText(
-                        `Subject: ${emailPayload.subject}\n\n${emailPayload.body}`,
-                        'email'
-                      )
-                    }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                  >
-                    {copiedState === 'email' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                        Copied Note
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                        Copy Note
-                      </>
-                    )}
+                    Open manually instead
                   </button>
                 </div>
               </div>
 
               {/* WhatsApp row */}
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="py-4 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
                     <label
                       htmlFor="step4-wa-phone"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
                     >
                       WhatsApp Number
                     </label>
@@ -2262,7 +2811,7 @@ export function GuidedInvoiceWizard({
                   <div>
                     <label
                       htmlFor="step4-wa-country"
-                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                      className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
                     >
                       Country
                     </label>
@@ -2285,23 +2834,20 @@ export function GuidedInvoiceWizard({
                 </div>
 
                 {!automationCapabilities.whatsappCloudConfigured && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-2">
-                    <span>
-                      Personal browser WhatsApp links cannot attach PDFs or auto-send on their own. Connect Meta WhatsApp Cloud API or Webhooks for direct sending.
-                    </span>
+                  <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] leading-relaxed">
+                    Direct WhatsApp PDF delivery turns on once enabled by your site owner.{' '}
                     <button
                       type="button"
                       onClick={onOpenIntegrations}
-                      className="inline-flex items-center gap-1 font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+                      className="font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline underline-offset-2 cursor-pointer"
                     >
-                      <Plug className="w-3 h-3" aria-hidden="true" />
-                      Connect WhatsApp / Pro APIs
+                      Open Messaging Setup
                     </button>
-                  </div>
+                  </p>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {automationCapabilities.whatsappCloudConfigured && (
+                <div className="flex flex-wrap items-center gap-3">
+                  {automationCapabilities.whatsappCloudConfigured ? (
                     <button
                       type="button"
                       disabled={!waPayload.phoneDigits || isExportingPdf}
@@ -2311,10 +2857,19 @@ export function GuidedInvoiceWizard({
                           caption: waPayload.message,
                         })
                       }
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-md transition-colors cursor-pointer"
                     >
-                      <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                      Auto-Send WhatsApp + PDF Now
+                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      Send via WhatsApp + PDF
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenIntegrations}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] transition-colors cursor-pointer"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      Set up WhatsApp Delivery
                     </button>
                   )}
                   <button
@@ -2329,14 +2884,9 @@ export function GuidedInvoiceWizard({
                         format: 'pdf',
                       })
                     }
-                    className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
-                      automationCapabilities.whatsappCloudConfigured
-                        ? 'border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
-                        : 'text-white bg-emerald-700 hover:bg-emerald-800'
-                    }`}
+                    className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    Manual WhatsApp Fallback (PDF)
+                    Open manually (PDF)
                   </button>
                   <button
                     type="button"
@@ -2350,19 +2900,19 @@ export function GuidedInvoiceWizard({
                         format: 'png',
                       })
                     }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                    className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
                   >
-                    Manual Image Card (.png)
+                    Share image (.png)
                   </button>
                 </div>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <div className="pt-2 border-t border-zinc-200/70 dark:border-[#20302A] flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => onSelectStep(3)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-[#EBE7DC] dark:bg-[#182621] hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                 Back to Items

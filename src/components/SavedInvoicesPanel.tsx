@@ -1,39 +1,42 @@
 import type { User } from 'firebase/auth';
 import {
-  CalendarClock,
+  AlertTriangle,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Copy,
+  CreditCard,
   Download,
+  ExternalLink,
+  Eye,
   FilePlus2,
+  FileSpreadsheet,
   LogIn,
   Mail,
   MessageCircle,
-  Plug,
+  MoreHorizontal,
   RefreshCw,
   Search,
   Send,
-  Settings2,
-  Share2,
   Trash2,
   Upload,
   X,
   Zap,
 } from 'lucide-react';
-import { useState, type ChangeEvent } from 'react';
+import { useMemo, useState, type ChangeEvent } from 'react';
+import { motion } from 'motion/react';
+import { configuredDatabaseId, firebaseProjectId } from '../lib/firebase';
 import type {
   AutomationCapabilities,
   AutomationConfig,
+  CurrencyCode,
   DispatchLogEntry,
   InvoiceData,
   InvoiceStatus,
   ScheduledServerJobSummary,
 } from '../types/invoice';
-import type { DueReminderCandidate } from '../utils/automation';
-import { buildOpenInvoiceReminderPayloads } from '../utils/contactExtractor';
+import { getInvoiceDaysDelta, type DueReminderCandidate } from '../utils/automation';
 import { calculateInvoiceTotalsFor, formatCurrency } from '../utils/invoiceMath';
+import { getInvoicePaymentSummary } from '../utils/payments';
+import { InvoicePreview } from './InvoicePreview';
 
 export type ReminderAttachmentChannel =
   | 'gmail-pdf'
@@ -67,6 +70,7 @@ interface SavedInvoicesPanelProps {
   dueCandidates: DueReminderCandidate[];
   scheduledServerJobs: ScheduledServerJobSummary[];
   batchProgress: BatchDispatchProgress | null;
+  syncWarning?: string | null;
   onUpdateAutomationConfig: (next: AutomationConfig) => void;
   onSyncBackgroundSchedule: (invoices: InvoiceData[]) => Promise<void>;
   onCancelScheduledJob: (jobId: string) => Promise<void>;
@@ -89,24 +93,107 @@ interface SavedInvoicesPanelProps {
   onDuplicateInvoice: (invoice: InvoiceData) => void;
   onDeleteInvoice: (id: string) => void;
   onUpdateStatus: (id: string, status: InvoiceStatus) => void;
+  onBulkUpdateStatus?: (ids: string[], status: InvoiceStatus) => void;
+  onBulkDelete?: (ids: string[]) => void;
+  onNewInvoiceForClient?: (client: InvoiceData['client'], currency: CurrencyCode) => void;
   onCreateBlank: () => void;
   onOpenIntegrations: () => void;
+  onOpenFollowUps?: () => void;
+  onOpenPayments?: (invoice: InvoiceData) => void;
 }
 
-const STATUS_LABELS: Record<InvoiceStatus, string> = {
-  draft: 'Draft',
-  sent: 'Sent',
-  paid: 'Paid',
-};
+type FilterTab = 'all' | 'draft' | 'sent' | 'overdue' | 'paid';
+type SortKey = 'newest' | 'due' | 'amount' | 'number';
 
-const CHANNEL_LABELS: Record<string, string> = {
-  gmail: 'Gmail',
-  'email-api': 'Email API',
-  'whatsapp-api': 'WhatsApp API',
-  share: 'Share Sheet',
-};
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
-type FilterTab = 'all' | 'open' | 'paid' | 'draft' | 'sent';
+function exportInvoicesCsv(invoices: InvoiceData[]) {
+  const headers = [
+    'Invoice #',
+    'Status',
+    'Client Name',
+    'Company',
+    'Email',
+    'Phone',
+    'Issue Date',
+    'Due Date',
+    'Currency',
+    'Subtotal',
+    'Tax',
+    'TDS',
+    'Net Payable',
+    'Project',
+  ];
+  const rows = invoices.map((inv) => {
+    const totals = calculateInvoiceTotalsFor(inv);
+    return [
+      inv.invoiceNumber,
+      isInvoiceOverdue(inv) ? 'overdue' : inv.status,
+      inv.client.name,
+      inv.client.company,
+      inv.client.email,
+      inv.client.phone,
+      inv.issueDate,
+      inv.dueDate,
+      inv.currency,
+      totals.subtotal.toFixed(2),
+      totals.taxAmount.toFixed(2),
+      totals.tdsAmount.toFixed(2),
+      totals.netPayable.toFixed(2),
+      inv.projectTitle,
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+  });
+  const csv = [headers.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `settled-invoices-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function isInvoiceOverdue(inv: InvoiceData): boolean {
+  if (inv.status === 'paid') return false;
+  const delta = getInvoiceDaysDelta(inv.dueDate);
+  return delta !== null && delta > 0;
+}
+
+function formatDueRelative(inv: InvoiceData): string {
+  if (inv.status === 'paid') return inv.dueDate || 'Settled';
+  if (!inv.dueDate) return 'No due date';
+  const delta = getInvoiceDaysDelta(inv.dueDate);
+  if (delta === null) return inv.dueDate;
+  if (delta > 0) return `${delta}d overdue`;
+  if (delta === 0) return 'Due today';
+  return `In ${Math.abs(delta)}d`;
+}
+
+function getReminderStatusLabel(
+  inv: InvoiceData,
+  autoEnabled: boolean,
+  isDueNow: boolean
+): string {
+  if (inv.status === 'paid') return '';
+  if (isDueNow) return 'Reminder due now';
+  if (!autoEnabled) return 'Manual follow-up';
+  if (!inv.dueDate) return 'Auto on · set due date';
+  const delta = getInvoiceDaysDelta(inv.dueDate);
+  if (delta === null) return 'Auto-reminder on';
+  if (delta < 0) return `Auto check in ${Math.abs(delta)}d`;
+  if (delta === 0) return 'Auto check today';
+  return `Auto active · ${delta}d late`;
+}
 
 export function SavedInvoicesPanel({
   user,
@@ -114,46 +201,45 @@ export function SavedInvoicesPanel({
   invoices,
   unsyncedIds,
   activeInvoiceId,
-  defaultCountryCode,
   isExportingPdf,
   automationConfig,
   automationCapabilities,
   dispatchLogs,
   dueCandidates,
-  scheduledServerJobs,
   batchProgress,
-  onUpdateAutomationConfig,
-  onSyncBackgroundSchedule,
-  onCancelScheduledJob,
-  onRunBatchAutomatedDispatch,
+  syncWarning,
   onRetryCloudSync,
   onExportDeviceBackup,
   onImportDeviceBackup,
+  onRunBatchAutomatedDispatch,
   onDispatchReminderWithAttachment,
   onSaveInvoicePdfToDevice,
   onLoadInvoice,
   onDuplicateInvoice,
   onDeleteInvoice,
   onUpdateStatus,
+  onBulkUpdateStatus,
+  onBulkDelete,
+  onNewInvoiceForClient,
   onCreateBlank,
-  onOpenIntegrations,
+  onOpenFollowUps,
+  onOpenPayments,
 }: SavedInvoicesPanelProps) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterTab>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('newest');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [showAutomationPanel, setShowAutomationPanel] = useState(false);
-  const [showScheduleRules, setShowScheduleRules] = useState(false);
-  const [showSetupGuide, setShowSetupGuide] = useState(false);
-  const [batchChannel, setBatchChannel] =
-    useState<BatchDispatchChannel>('email-auto');
-  const [customReminderNote, setCustomReminderNote] = useState(
-    automationConfig.customFollowUpNote
-  );
-  const [isSyncingSchedule, setIsSyncingSchedule] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState<InvoiceData | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
-  const unsyncedSet = new Set(unsyncedIds);
-  const openInvoices = invoices.filter((inv) => inv.status !== 'paid');
-  const isBusy = Boolean(isExportingPdf || batchProgress?.active || isSyncingSchedule);
+  const unsyncedSet = useMemo(() => new Set(unsyncedIds), [unsyncedIds]);
+  const dueCandidateIds = useMemo(
+    () => new Set(dueCandidates.map((d) => d.invoice.id)),
+    [dueCandidates]
+  );
+  const isBusy = Boolean(isExportingPdf || batchProgress?.active);
 
   const handleImportFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -162,33 +248,159 @@ export function SavedInvoicesPanel({
     void onImportDeviceBackup(file);
   };
 
-  const filtered = invoices.filter((inv) => {
-    const matchesStatus =
-      statusFilter === 'all'
-        ? true
-        : statusFilter === 'open'
-        ? inv.status !== 'paid'
-        : inv.status === statusFilter;
+  // KPI calculations grouped by currency (primary = most frequent)
+  const kpis = useMemo(() => {
+    const currencyTotals: Record<
+      string,
+      { total: number; paid: number; outstanding: number; overdue: number; count: number }
+    > = {};
+    let totalCount = 0;
+    let paidCount = 0;
+    let outstandingCount = 0;
+    let overdueCount = 0;
+
+    for (const inv of invoices) {
+      const cur = inv.currency || 'USD';
+      if (!currencyTotals[cur]) {
+        currencyTotals[cur] = { total: 0, paid: 0, outstanding: 0, overdue: 0, count: 0 };
+      }
+      const amt = calculateInvoiceTotalsFor(inv).netPayable;
+      const bucket = currencyTotals[cur];
+      bucket.total += amt;
+      bucket.count += 1;
+      totalCount += 1;
+
+      if (inv.status === 'paid') {
+        bucket.paid += amt;
+        paidCount += 1;
+      } else {
+        bucket.outstanding += amt;
+        outstandingCount += 1;
+        if (isInvoiceOverdue(inv)) {
+          bucket.overdue += amt;
+          overdueCount += 1;
+        }
+      }
+    }
+
+    const currencies = Object.keys(currencyTotals).sort(
+      (a, b) => currencyTotals[b].count - currencyTotals[a].count
+    );
+    const primary = (currencies[0] || 'INR') as CurrencyCode;
+    const primaryTotals = currencyTotals[primary] || {
+      total: 0,
+      paid: 0,
+      outstanding: 0,
+      overdue: 0,
+      count: 0,
+    };
+
+    const extraTotals = currencies.slice(1).map((c) => ({
+      currency: c as CurrencyCode,
+      ...currencyTotals[c],
+    }));
+
+    return {
+      primary,
+      primaryTotals,
+      extraTotals,
+      counts: {
+        all: totalCount,
+        draft: invoices.filter((i) => i.status === 'draft').length,
+        sent: invoices.filter((i) => i.status === 'sent').length,
+        overdue: overdueCount,
+        paid: paidCount,
+        outstanding: outstandingCount,
+      },
+    };
+  }, [invoices]);
+
+  // Unique returning clients derived from saved invoices
+  const returningClients = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        client: InvoiceData['client'];
+        currency: CurrencyCode;
+        count: number;
+        totalBilled: number;
+        lastUsed: string;
+      }
+    >();
+    for (const inv of invoices) {
+      const label = (inv.client.company || inv.client.name || '').trim();
+      if (!label) continue;
+      const key = `${label.toLowerCase()}|${(inv.client.email || '').trim().toLowerCase()}`;
+      const amt = calculateInvoiceTotalsFor(inv).netPayable;
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += 1;
+        prev.totalBilled += amt;
+        if ((inv.updatedAt || inv.issueDate) > prev.lastUsed) {
+          prev.lastUsed = inv.updatedAt || inv.issueDate;
+          prev.client = inv.client;
+          prev.currency = inv.currency;
+        }
+      } else {
+        map.set(key, {
+          key,
+          client: inv.client,
+          currency: inv.currency,
+          count: 1,
+          totalBilled: amt,
+          lastUsed: inv.updatedAt || inv.issueDate || '',
+        });
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.lastUsed.localeCompare(a.lastUsed))
+      .slice(0, 6);
+  }, [invoices]);
+
+  const filteredAndSorted = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const matchesQuery =
-      !q ||
-      inv.invoiceNumber.toLowerCase().includes(q) ||
-      inv.client.name.toLowerCase().includes(q) ||
-      inv.client.company.toLowerCase().includes(q) ||
-      inv.client.email.toLowerCase().includes(q) ||
-      inv.projectTitle.toLowerCase().includes(q);
-    return matchesStatus && matchesQuery;
-  });
+    const list = invoices.filter((inv) => {
+      const matchesStatus =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'overdue'
+          ? isInvoiceOverdue(inv)
+          : inv.status === statusFilter;
+      const matchesQuery =
+        !q ||
+        inv.invoiceNumber.toLowerCase().includes(q) ||
+        inv.client.name.toLowerCase().includes(q) ||
+        inv.client.company.toLowerCase().includes(q) ||
+        inv.client.email.toLowerCase().includes(q) ||
+        inv.client.phone.toLowerCase().includes(q) ||
+        inv.projectTitle.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
 
-  const selectedOpenInvoices = selectedIds
-    .map((id) => invoices.find((inv) => inv.id === id))
-    .filter((inv): inv is InvoiceData => Boolean(inv && inv.status !== 'paid'));
+    return list.sort((a, b) => {
+      if (sortBy === 'amount') {
+        return calculateInvoiceTotalsFor(b).netPayable - calculateInvoiceTotalsFor(a).netPayable;
+      }
+      if (sortBy === 'due') {
+        const da = a.dueDate || '9999-12-31';
+        const db = b.dueDate || '9999-12-31';
+        return da.localeCompare(db);
+      }
+      if (sortBy === 'number') {
+        return b.invoiceNumber.localeCompare(a.invoiceNumber, undefined, { numeric: true });
+      }
+      return (b.updatedAt || b.issueDate || '').localeCompare(a.updatedAt || a.issueDate || '');
+    });
+  }, [invoices, query, statusFilter, sortBy]);
 
-  const notificationTargets =
-    selectedOpenInvoices.length > 0 ? selectedOpenInvoices : openInvoices;
+  const visibleIds = filteredAndSorted.map((i) => i.id);
+  const allVisibleSelected =
+    visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
 
-  const activeScheduledJobs = scheduledServerJobs.filter(
-    (job) => job.status === 'scheduled'
+  const selectedInvoices = useMemo(
+    () => invoices.filter((inv) => selectedIds.includes(inv.id)),
+    [invoices, selectedIds]
   );
 
   const toggleSelect = (id: string) => {
@@ -197,901 +409,1101 @@ export function SavedInvoicesPanel({
     );
   };
 
-  const toggleSelectAllOpen = () => {
-    const openIds = openInvoices.map((inv) => inv.id);
-    const allSelected =
-      openIds.length > 0 && openIds.every((id) => selectedIds.includes(id));
-    if (allSelected) {
-      setSelectedIds([]);
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
     } else {
-      setSelectedIds(openIds);
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
     }
   };
 
   const getLatestSentLog = (invoiceId: string): DispatchLogEntry | undefined =>
-    dispatchLogs.find(
-      (entry) => entry.invoiceId === invoiceId && entry.status === 'sent'
-    );
+    dispatchLogs.find((e) => e.invoiceId === invoiceId && e.status === 'sent');
 
-  const handleCustomNoteBlur = () => {
-    if (customReminderNote !== automationConfig.customFollowUpNote) {
-      onUpdateAutomationConfig({
-        ...automationConfig,
-        customFollowUpNote: customReminderNote.slice(0, 500),
-      });
+  const handleBulkStatus = (status: InvoiceStatus) => {
+    if (selectedIds.length === 0) return;
+    if (onBulkUpdateStatus) {
+      onBulkUpdateStatus(selectedIds, status);
+    } else {
+      for (const id of selectedIds) {
+        onUpdateStatus(id, status);
+      }
     }
+    setSelectedIds([]);
   };
 
-  const handleSyncScheduleClick = async () => {
-    setIsSyncingSchedule(true);
-    try {
-      await onSyncBackgroundSchedule(openInvoices);
-    } finally {
-      setIsSyncingSchedule(false);
+  const handleBulkDeleteConfirm = () => {
+    if (selectedIds.length === 0) return;
+    if (onBulkDelete) {
+      onBulkDelete(selectedIds);
+    } else {
+      for (const id of selectedIds) {
+        onDeleteInvoice(id);
+      }
     }
+    setSelectedIds([]);
+    setConfirmBulkDelete(false);
   };
+
+  const statusTabs: Array<{ id: FilterTab; label: string; count: number }> = [
+    { id: 'all', label: 'All', count: kpis.counts.all },
+    { id: 'draft', label: 'Draft', count: kpis.counts.draft },
+    { id: 'sent', label: 'Sent', count: kpis.counts.sent },
+    { id: 'overdue', label: 'Overdue', count: kpis.counts.overdue },
+    { id: 'paid', label: 'Paid', count: kpis.counts.paid },
+  ];
+
+  const hasSyncAlert = Boolean(unsyncedIds.length > 0 || syncWarning);
+  const dbRulesUrl =
+    firebaseProjectId && configuredDatabaseId
+      ? `https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${encodeURIComponent(
+          configuredDatabaseId
+        )}/rules`
+      : null;
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 transition-colors">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h1 className="font-serif text-3xl sm:text-[34px] font-normal tracking-[-0.02em] text-[#0F3D34] dark:text-[#F2F4F1] leading-tight">
             Saved Invoices
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          </h1>
+          <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
             {user
               ? unsyncedIds.length > 0
-                ? `Saved on this device (${unsyncedIds.length} awaiting cloud sync to ${user.email || 'account'}).`
-                : `Synced to ${user.email || 'your account'} & cached on this device.`
-              : 'Saved on this device. Sign in with Gmail, Apple, or email to sync across devices, or export a backup file anytime.'}
+                ? `Cached on this device · ${unsyncedIds.length} waiting to sync to ${user.email || 'your account'}`
+                : `Synced with ${user.email || 'your account'} · ${invoices.length} total records`
+              : `Stored locally on this device · Sign in anytime to sync across devices`}
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {user && unsyncedIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void onRetryCloudSync()}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-lg transition-colors cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              Retry Sync
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onCreateBlank}
-            className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FilePlus2 className="w-4 h-4" aria-hidden="true" />
-            New Blank
-          </button>
-        </div>
-      </div>
 
-      {/* Portable Device & Apple Files Storage Bar */}
-      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-            Device Storage &amp; Portable Backup (Apple Files / JSON)
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
           {!user && (
             <button
               type="button"
               onClick={onSignIn}
-              className="min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] rounded-lg cursor-pointer"
             >
-              <LogIn className="w-3 h-3" aria-hidden="true" />
-              Sign In / Sync
+              <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+              Sign in to sync
             </button>
           )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={invoices.length === 0}
+            onClick={() => exportInvoicesCsv(filteredAndSorted)}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] disabled:opacity-40 rounded-lg cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+            Export CSV
+          </button>
           <button
             type="button"
             disabled={invoices.length === 0}
             onClick={() => void onExportDeviceBackup()}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] disabled:opacity-40 rounded-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Save Backup to Device / iCloud
+            Backup JSON
           </button>
-          <label className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer">
+          <label className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2E3834] dark:text-[#E5EBE7] bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] rounded-lg cursor-pointer">
             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-            Import Backup
+            Import
             <input
               type="file"
-              aria-label="Import Settled backup file"
               accept="application/json,.json"
-              onChange={handleImportFile}
               className="sr-only"
+              onChange={handleImportFile}
             />
           </label>
+          <button
+            type="button"
+            onClick={onCreateBlank}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-lg cursor-pointer"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" aria-hidden="true" />
+            New Invoice
+          </button>
         </div>
       </div>
 
-      {/* Search & Status Filter */}
-      <div className="space-y-3">
-        <div className="relative">
-          <Search
-            className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            aria-label="Search saved invoices"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by invoice #, client, or email..."
-            className="w-full min-h-[40px] pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
-          />
+      {/* Inline Sync Warning Banner */}
+      {hasSyncAlert && user && (
+        <div className="px-4 py-3 rounded-md border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span>
+              {unsyncedIds.length > 0
+                ? `${unsyncedIds.length} invoice${unsyncedIds.length === 1 ? '' : 's'} saved safely on this device awaiting cloud sync.`
+                : syncWarning}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {dbRulesUrl && (
+              <a
+                href={dbRulesUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#111B18] hover:bg-amber-50"
+              >
+                Open DB Rules
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => void onRetryCloudSync()}
+              className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md bg-amber-600 text-white hover:bg-amber-700 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              Retry Sync
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 4-Column Summary KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#DDD9CC] dark:divide-[#20302A]">
+        <div className="p-5">
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+            Total Invoiced
+          </p>
+          <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#0F3D34] dark:text-[#F2F4F1] tracking-tight">
+            {formatCurrency(kpis.primaryTotals.total, kpis.primary)}
+          </p>
+          <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3] tabular-nums">
+            {kpis.counts.all} {kpis.counts.all === 1 ? 'invoice' : 'invoices'}
+            {kpis.extraTotals.length > 0 &&
+              ` · +${kpis.extraTotals
+                .map((e) => formatCurrency(e.total, e.currency))
+                .join(' · ')}`}
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            role="group"
-            aria-label="Filter invoices by status"
-            className="inline-flex flex-wrap items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
-          >
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'open', label: `Open (${openInvoices.length})` },
-                { id: 'paid', label: 'Paid' },
-                { id: 'draft', label: 'Draft' },
-                { id: 'sent', label: 'Sent' },
-              ] as const
-            ).map((tab) => (
+        <div className="p-5">
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+            Collected
+          </p>
+          <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 tracking-tight">
+            {formatCurrency(kpis.primaryTotals.paid, kpis.primary)}
+          </p>
+          <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3] tabular-nums">
+            {kpis.counts.paid} marked paid
+            {kpis.extraTotals.some((e) => e.paid > 0) &&
+              ` · +${kpis.extraTotals
+                .filter((e) => e.paid > 0)
+                .map((e) => formatCurrency(e.paid, e.currency))
+                .join(' · ')}`}
+          </p>
+        </div>
+
+        <div className="p-5">
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+            Outstanding
+          </p>
+          <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#0F3D34] dark:text-[#F2F4F1] tracking-tight">
+            {formatCurrency(kpis.primaryTotals.outstanding, kpis.primary)}
+          </p>
+          <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3] tabular-nums">
+            {kpis.counts.outstanding} open invoices
+            {kpis.extraTotals.some((e) => e.outstanding > 0) &&
+              ` · +${kpis.extraTotals
+                .filter((e) => e.outstanding > 0)
+                .map((e) => formatCurrency(e.outstanding, e.currency))
+                .join(' · ')}`}
+          </p>
+        </div>
+
+        <div className="p-5 flex flex-col justify-between">
+          <div>
+            <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">
+              Overdue
+            </p>
+            <p
+              className={`mt-2 font-mono text-2xl font-semibold tabular-nums tracking-tight ${
+                kpis.counts.overdue > 0
+                  ? 'text-rose-700 dark:text-rose-400'
+                  : 'text-[#0F3D34] dark:text-[#F2F4F1]'
+              }`}
+            >
+              {formatCurrency(kpis.primaryTotals.overdue, kpis.primary)}
+            </p>
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+            <span className="text-[#5C6761] dark:text-[#9CA9A3] tabular-nums">
+              {kpis.counts.overdue} past due
+              {dueCandidates.length > 0 ? ` · ${dueCandidates.length} reminders due` : ''}
+            </span>
+            {onOpenFollowUps && dueCandidates.length > 0 && (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`min-h-[30px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === tab.id
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+                onClick={onOpenFollowUps}
+                className="font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline decoration-zinc-300 dark:decoration-zinc-700 underline-offset-2 hover:underline whitespace-nowrap cursor-pointer"
               >
-                {tab.label}
+                Follow-ups
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Animated Cashflow Distribution Visual */}
+      {kpis.primaryTotals.total > 0 && (() => {
+        const totalAmt = Math.max(kpis.primaryTotals.total, 0.01);
+        const paidPct = Math.min(100, Math.round((kpis.primaryTotals.paid / totalAmt) * 100));
+        const overduePct = Math.min(100 - paidPct, Math.round((kpis.primaryTotals.overdue / totalAmt) * 100));
+        const pendingPct = Math.max(0, 100 - paidPct - overduePct);
+        return (
+          <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-5 py-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
+                Cashflow Collection Breakdown ({kpis.primary})
+              </span>
+              <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] tabular-nums text-[#49544F] dark:text-[#9CA9A3]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className="w-2.5 h-2.5 rounded-xs bg-[#0F3D34] dark:bg-[#34D399]" />
+                  Collected {paidPct}%
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className="w-2.5 h-2.5 rounded-xs bg-[#B48232] dark:bg-[#D8A857]" />
+                  Pending {pendingPct}%
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className="w-2.5 h-2.5 rounded-xs bg-[#B84242] dark:bg-rose-400" />
+                  Overdue {overduePct}%
+                </span>
+              </div>
+            </div>
+            <div
+              role="img"
+              aria-label={`Collection breakdown: ${paidPct}% collected, ${pendingPct}% pending, ${overduePct}% overdue`}
+              className="h-3 w-full rounded-full overflow-hidden bg-[#EBE7DC] dark:bg-[#182621] flex"
+            >
+              {paidPct > 0 && (
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ width: `${paidPct}%`, transformOrigin: '0% 50%' }}
+                  className="h-full bg-[#0F3D34] dark:bg-[#34D399]"
+                />
+              )}
+              {pendingPct > 0 && (
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.65, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ width: `${pendingPct}%`, transformOrigin: '0% 50%' }}
+                  className="h-full bg-[#B48232] dark:bg-[#D8A857]"
+                />
+              )}
+              {overduePct > 0 && (
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.65, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ width: `${overduePct}%`, transformOrigin: '0% 50%' }}
+                  className="h-full bg-[#B84242] dark:bg-rose-400"
+                />
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Returning Clients Quick-Fill Strip */}
+      {returningClients.length > 0 && onNewInvoiceForClient && (
+        <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-5 py-4">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#5C6761] dark:text-[#9CA9A3]">
+              Returning Clients
+            </h2>
+            <span className="text-xs text-[#6F7A74] dark:text-[#72807A]">
+              Click to start a prefilled invoice
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {returningClients.map((entry) => (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => onNewInvoiceForClient(entry.client, entry.currency)}
+                className="group min-h-[38px] inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-[#DDD9CC] dark:border-[#20302A] bg-zinc-50/60 dark:bg-[#182621]/40 hover:border-zinc-400 dark:hover:border-zinc-600 hover:bg-white dark:hover:bg-zinc-800 transition-colors cursor-pointer text-left"
+              >
+                <span className="text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1]">
+                  {entry.client.company || entry.client.name}
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-[#6F7A74] dark:text-[#72807A]">
+                  {entry.count}x · {formatCurrency(entry.totalBilled, entry.currency)}
+                </span>
+                <span className="text-[11px] font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline decoration-zinc-300 dark:decoration-zinc-700 underline-offset-2 opacity-80 group-hover:opacity-100">
+                  + New
+                </span>
               </button>
             ))}
           </div>
-
-          {openInvoices.length > 0 && (
-            <button
-              type="button"
-              onClick={toggleSelectAllOpen}
-              className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
-            >
-              {openInvoices.every((inv) => selectedIds.includes(inv.id))
-                ? 'Clear selection'
-                : 'Select all open'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Automation & Batch Dispatch Entry Bar */}
-      {openInvoices.length > 0 && (
-        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5 text-xs text-slate-700 dark:text-slate-300">
-            <div>
-              <span className="font-semibold">
-                {selectedOpenInvoices.length > 0
-                  ? `${selectedOpenInvoices.length} selected open`
-                  : `${openInvoices.length} open`}
-              </span>{' '}
-              {notificationTargets.length === 1 ? 'invoice' : 'invoices'} awaiting payment
-            </div>
-            {(dueCandidates.length > 0 || activeScheduledJobs.length > 0) && (
-              <div className="text-[11px] text-blue-700 dark:text-blue-300 font-medium">
-                {dueCandidates.length > 0
-                  ? `${dueCandidates.length} due for automated follow-up now`
-                  : `${activeScheduledJobs.length} background reminders scheduled`}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() =>
-                void onRunBatchAutomatedDispatch(
-                  notificationTargets,
-                  'email-auto',
-                  customReminderNote,
-                  'manual-batch'
-                )
-              }
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              Auto-Send All ({notificationTargets.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAutomationPanel((v) => !v)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
-            >
-              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              {showAutomationPanel ? 'Hide Automation' : 'Automate & Rules'}
-            </button>
-          </div>
         </div>
       )}
 
-      {/* Live Batch Progress Bar */}
+      {/* Batch Progress Notice */}
       {batchProgress?.active && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 space-y-2"
-        >
-          <div className="flex items-center justify-between text-xs font-medium text-blue-950 dark:text-blue-100">
-            <span>
-              Sending automatically ({batchProgress.completed}/{batchProgress.total}):{' '}
+        <div className="px-4 py-3 rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-zinc-50 dark:bg-[#111B18] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[#9A744B]" aria-hidden="true" />
+            <span className="font-medium text-[#0F3D34] dark:text-[#F2F4F1]">
+              Sending {batchProgress.completed + 1} of {batchProgress.total}:{' '}
               {batchProgress.currentLabel}
             </span>
-            <span className="font-mono tabular-nums">
-              {batchProgress.sentCount} sent
-              {batchProgress.failedCount > 0
-                ? ` · ${batchProgress.failedCount} failed`
-                : ''}
-            </span>
           </div>
-          <div className="w-full h-1.5 bg-blue-200 dark:bg-blue-900 rounded overflow-hidden">
-            <div
-              className="h-full bg-blue-700 dark:bg-blue-400 transition-all"
-              style={{
-                width: `${Math.round(
-                  ((batchProgress.completed || 0) / Math.max(1, batchProgress.total)) * 100
-                )}%`,
-              }}
-            />
-          </div>
+          <span className="font-mono tabular-nums text-[#5C6761] dark:text-[#9CA9A3]">
+            {batchProgress.sentCount} sent · {batchProgress.failedCount} failed
+          </span>
         </div>
       )}
 
-      {/* Automated Dispatch & Scheduling Hub */}
-      {showAutomationPanel && notificationTargets.length > 0 && (
-        <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 space-y-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-                Automated Invoice &amp; Reminder Dispatch ({notificationTargets.length})
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                Generates every invoice PDF automatically and sends directly through Gmail, Email API, or WhatsApp Business API—no manual attaching or chat sending.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAutomationPanel(false)}
-              aria-label="Close automation panel"
-              className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white rounded-md cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
+      {/* Main Ledger Surface */}
+      <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg overflow-hidden">
+        {/* Filter Tabs + Search + Sort Toolbar */}
+        <div className="px-5 pt-4 pb-3 border-b border-[#DDD9CC] dark:border-[#20302A] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-center gap-6 overflow-x-auto" role="tablist" aria-label="Filter invoices by status">
+            {statusTabs.map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`relative pb-3 -mb-[13px] text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    active
+                      ? 'text-[#0F3D34] dark:text-[#F2F4F1]'
+                      : 'text-[#5C6761] dark:text-[#9CA9A3] hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="ml-1.5 font-mono text-[11px] tabular-nums text-[#6F7A74] dark:text-[#72807A]">
+                    {tab.count}
+                  </span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-zinc-900 dark:bg-white"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {/* 1-Click Automated Batch Runner */}
-          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                1. Instant Automated Batch Send
-              </span>
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  Gmail Direct: Ready
-                </span>
-                <span
-                  className={`px-2 py-0.5 rounded border ${
-                    automationCapabilities.whatsappCloudConfigured
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  WhatsApp API:{' '}
-                  {automationCapabilities.whatsappCloudConfigured ? 'Connected' : 'Optional Setup'}
-                </span>
-                <span
-                  className={`px-2 py-0.5 rounded border ${
-                    automationCapabilities.emailApiConfigured
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  Unattended Email API:{' '}
-                  {automationCapabilities.emailApiConfigured ? 'Connected' : 'Optional'}
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenIntegrations}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-medium cursor-pointer"
-                >
-                  <Plug className="w-3 h-3" aria-hidden="true" />
-                  Connect APIs
-                </button>
-              </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 sm:flex-none sm:w-64">
+              <Search
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search invoice, client, email..."
+                aria-label="Search saved invoices"
+                className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] placeholder:text-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-400"
+              />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                role="group"
-                aria-label="Automated batch channel"
-                className="inline-flex flex-wrap p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
-              >
-                {(
-                  [
-                    { id: 'email-auto', label: 'Email (Auto PDF)' },
-                    { id: 'whatsapp-api', label: 'WhatsApp API (Auto PDF)' },
-                    { id: 'both', label: 'Both Channels' },
-                  ] as const
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => setBatchChannel(mode.id)}
-                    className={`min-h-[30px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                      batchChannel === mode.id
-                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              aria-label="Sort invoices"
+              className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium bg-zinc-50 dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#2E3834] dark:text-[#E5EBE7] focus:outline-none focus:border-zinc-900"
+            >
+              <option value="newest">Sort: Newest</option>
+              <option value="due">Sort: Due Soonest</option>
+              <option value="amount">Sort: Highest Amount</option>
+              <option value="number">Sort: Invoice #</option>
+            </select>
+          </div>
+        </div>
 
+        {/* Contextual Bulk Actions Bar */}
+        {selectedIds.length > 0 && (
+          <div className="px-5 py-2.5 bg-zinc-50 dark:bg-[#182621]/70 border-b border-[#DDD9CC] dark:border-[#20302A] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-3">
+              <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1] tabular-nums">
+                {selectedIds.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() =>
                   void onRunBatchAutomatedDispatch(
-                    notificationTargets,
-                    batchChannel,
-                    customReminderNote,
-                    'manual-batch'
+                    selectedInvoices.filter((i) => i.status !== 'paid'),
+                    'email-auto',
+                    automationConfig.customFollowUpNote
                   )
                 }
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer ml-auto"
+                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] text-[#141917] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-40 cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                Auto-Send {notificationTargets.length}{' '}
-                {notificationTargets.length === 1 ? 'Invoice' : 'Invoices'} Now
+                <Mail className="w-3 h-3" aria-hidden="true" />
+                Auto-Send Email
               </button>
-            </div>
-
-            <input
-              type="text"
-              value={customReminderNote}
-              onChange={(e) => setCustomReminderNote(e.target.value)}
-              onBlur={handleCustomNoteBlur}
-              placeholder="Optional follow-up note appended to automated reminders..."
-              className="w-full min-h-[36px] px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600"
-            />
-
-            {(!automationCapabilities.whatsappCloudConfigured ||
-              !automationCapabilities.emailApiConfigured) && (
-              <div className="pt-1">
+              {automationCapabilities.whatsappCloudConfigured && (
                 <button
                   type="button"
-                  onClick={() => setShowSetupGuide((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  disabled={isBusy}
+                  onClick={() =>
+                    void onRunBatchAutomatedDispatch(
+                      selectedInvoices.filter((i) => i.status !== 'paid'),
+                      'whatsapp-api',
+                      automationConfig.customFollowUpNote
+                    )
+                  }
+                  className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] text-[#141917] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-40 cursor-pointer"
                 >
-                  {showSetupGuide ? (
-                    <ChevronUp className="w-3 h-3" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" aria-hidden="true" />
-                  )}
-                  Why browser WhatsApp links require manual clicks &amp; how to unlock unattended sending
+                  <MessageCircle className="w-3 h-3" aria-hidden="true" />
+                  Auto-Send WhatsApp
                 </button>
-                {showSetupGuide && (
-                  <div className="mt-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5">
-                    <p>
-                      Standard browser <code className="font-mono">wa.me</code> and <code className="font-mono">mailto:</code> links are restricted by Apple/Android/browser security from attaching PDFs or auto-sending in chat.
-                    </p>
-                    <p>
-                      <strong>Email already auto-sends now:</strong> Click <strong>Auto-Send All</strong> above to render every PDF and dispatch directly via Gmail with zero manual steps.
-                    </p>
-                    <p>
-                      <strong>For zero-touch WhatsApp PDFs:</strong> Add <code className="font-mono">WHATSAPP_ACCESS_TOKEN</code> and <code className="font-mono">WHATSAPP_PHONE_NUMBER_ID</code> (from Meta WhatsApp Cloud API) in Secrets.
-                    </p>
-                    <p>
-                      <strong>For 24/7 unattended scheduled emails (even when browser closes):</strong> Add <code className="font-mono">RESEND_API_KEY</code> and <code className="font-mono">RESEND_FROM_EMAIL</code> in Secrets.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* 2. Automated Schedule Rules */}
-          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+              )}
               <button
                 type="button"
-                onClick={() => setShowScheduleRules((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                onClick={() => handleBulkStatus('sent')}
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
               >
-                <Settings2 className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                2. Auto-Reminder Schedule Rules
-                {showScheduleRules ? (
-                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
+                Mark Sent
               </button>
-
-              <div className="flex items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={automationConfig.enableScheduledReminders}
-                    onChange={(e) =>
-                      onUpdateAutomationConfig({
-                        ...automationConfig,
-                        enableScheduledReminders: e.target.checked,
-                      })
-                    }
-                    className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700"
-                  />
-                  Enable rules
-                </label>
-
-                {(automationCapabilities.emailApiConfigured ||
-                  automationCapabilities.whatsappCloudConfigured) && (
-                  <button
-                    type="button"
-                    disabled={isBusy || !user?.emailVerified}
-                    onClick={() => void handleSyncScheduleClick()}
-                    className="min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-white bg-slate-900 dark:bg-white dark:text-slate-900 rounded-md hover:opacity-90 disabled:opacity-40 cursor-pointer"
-                  >
-                    <CalendarClock className="w-3 h-3" aria-hidden="true" />
-                    {isSyncingSchedule ? 'Syncing...' : 'Sync Background Schedule'}
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => handleBulkStatus('paid')}
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer"
+              >
+                Mark Paid
+              </button>
+              <button
+                type="button"
+                onClick={() => exportInvoicesCsv(selectedInvoices)}
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
+              >
+                Export CSV
+              </button>
+              {confirmBulkDelete ? (
+                <button
+                  type="button"
+                  onClick={handleBulkDeleteConfirm}
+                  className="min-h-[30px] px-2.5 py-1 font-semibold rounded-md bg-rose-700 text-white hover:bg-rose-800 cursor-pointer"
+                >
+                  Confirm Delete ({selectedIds.length})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="min-h-[30px] px-2.5 py-1 font-medium rounded-md text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                >
+                  Delete
+                </button>
+              )}
             </div>
+          </div>
+        )}
 
-            {showScheduleRules && (
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={automationConfig.remindOnDueDate}
-                      onChange={(e) =>
-                        onUpdateAutomationConfig({
-                          ...automationConfig,
-                          remindOnDueDate: e.target.checked,
-                        })
-                      }
-                      className="w-3.5 h-3.5 rounded border-slate-300"
-                    />
-                    <span className="text-slate-800 dark:text-slate-200">On due date</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={automationConfig.remind3DaysOverdue}
-                      onChange={(e) =>
-                        onUpdateAutomationConfig({
-                          ...automationConfig,
-                          remind3DaysOverdue: e.target.checked,
-                        })
-                      }
-                      className="w-3.5 h-3.5 rounded border-slate-300"
-                    />
-                    <span className="text-slate-800 dark:text-slate-200">3 days overdue</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={automationConfig.remind7DaysOverdue}
-                      onChange={(e) =>
-                        onUpdateAutomationConfig({
-                          ...automationConfig,
-                          remind7DaysOverdue: e.target.checked,
-                        })
-                      }
-                      className="w-3.5 h-3.5 rounded border-slate-300"
-                    />
-                    <span className="text-slate-800 dark:text-slate-200">7 days overdue</span>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label
-                      htmlFor="auto-email-engine"
-                      className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Preferred Automated Email Engine
-                    </label>
-                    <select
-                      id="auto-email-engine"
-                      value={automationConfig.preferredEmailEngine}
-                      onChange={(e) =>
-                        onUpdateAutomationConfig({
-                          ...automationConfig,
-                          preferredEmailEngine:
-                            e.target.value === 'email-api' ? 'email-api' : 'gmail',
-                        })
-                      }
-                      className="w-full min-h-[34px] px-2.5 py-1 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
-                    >
-                      <option value="gmail">Gmail Direct Send (OAuth)</option>
-                      <option
-                        value="email-api"
-                        disabled={!automationCapabilities.emailApiConfigured}
-                      >
-                        Server Email API (Resend — Unattended)
-                        {!automationCapabilities.emailApiConfigured ? ' [Not configured]' : ''}
-                      </option>
-                    </select>
-                  </div>
-
-                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 cursor-pointer self-end min-h-[34px]">
-                    <input
-                      type="checkbox"
-                      checked={automationConfig.autoSendOnFinalize}
-                      onChange={(e) =>
-                        onUpdateAutomationConfig({
-                          ...automationConfig,
-                          autoSendOnFinalize: e.target.checked,
-                        })
-                      }
-                      className="w-3.5 h-3.5 rounded border-slate-300"
-                    />
-                    <span className="text-xs text-slate-800 dark:text-slate-200">
-                      Prompt auto-send immediately on PDF save
-                    </span>
-                  </label>
-                </div>
-
-                {activeScheduledJobs.length > 0 && (
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                      Active Background Queue ({activeScheduledJobs.length})
-                    </span>
-                    <div className="space-y-1 max-h-36 overflow-y-auto">
-                      {activeScheduledJobs.map((job) => (
-                        <div
-                          key={job.id}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]"
-                        >
-                          <span className="truncate text-slate-700 dark:text-slate-200">
-                            <span className="font-mono font-semibold">{job.invoiceNumber}</span> ·{' '}
-                            {job.channel === 'whatsapp-api' ? 'WhatsApp' : 'Email'} ·{' '}
-                            {job.sendAtIso.slice(0, 10)} ({job.triggerKey})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void onCancelScheduledJob(job.id)}
-                            className="text-red-600 dark:text-red-400 hover:underline shrink-0 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+        {/* Empty State */}
+        {filteredAndSorted.length === 0 ? (
+          <div className="py-16 px-6 text-center space-y-3">
+            <p className="text-sm font-medium text-[#0F3D34] dark:text-[#F2F4F1]">
+              {invoices.length === 0
+                ? 'No saved invoices yet'
+                : 'No invoices match your filter'}
+            </p>
+            <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3] max-w-md mx-auto">
+              {invoices.length === 0
+                ? 'Create an invoice in the builder and save or export it as a PDF to track payments and automate follow-ups here.'
+                : 'Try clearing your search term or switching status tabs.'}
+            </p>
+            {invoices.length === 0 ? (
+              <button
+                type="button"
+                onClick={onCreateBlank}
+                className="mt-2 min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] rounded-lg cursor-pointer"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Create First Invoice
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setStatusFilter('all');
+                }}
+                className="mt-2 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline decoration-zinc-300 dark:decoration-zinc-700 underline-offset-2 hover:underline cursor-pointer"
+              >
+                Reset filters
+              </button>
             )}
           </div>
-
-          {/* 3. Target Queue with Per-Row Auto Actions & Honest Fallbacks */}
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-            {notificationTargets.map((inv) => {
-              const totals = calculateInvoiceTotalsFor(inv);
-              const payable =
-                inv.tdsEnabled && totals.tdsAmount > 0
-                  ? totals.netPayable
-                  : totals.total;
-              const payloads = buildOpenInvoiceReminderPayloads(
-                inv,
-                defaultCountryCode,
-                customReminderNote
-              );
-              const clientLabel =
-                inv.client.company.trim() ||
-                inv.client.name.trim() ||
-                'Client';
-              const sentLog = getLatestSentLog(inv.id);
-              const dueMatch = dueCandidates.find((d) => d.invoice.id === inv.id);
-
-              return (
-                <div
-                  key={inv.id}
-                  className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                      <span className="font-mono">{inv.invoiceNumber}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">{clientLabel}</span>
-                      <span className="font-mono text-slate-600 dark:text-slate-300">
-                        ({formatCurrency(payable, inv.currency)})
-                      </span>
-                      {dueMatch && (
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200">
-                          {dueMatch.triggerLabel}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {payloads.recipientEmail || 'No email'} ·{' '}
-                      {payloads.recipientPhone?.formatted || 'No WhatsApp'}
-                    </p>
-                    {sentLog && (
-                      <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                        <Check className="w-3 h-3" aria-hidden="true" />
-                        Sent automatically via {CHANNEL_LABELS[sentLog.channel] || sentLog.channel} (
-                        {sentLog.dispatchedAtIso.slice(0, 10)})
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={!payloads.recipientEmail || isBusy}
-                      onClick={() =>
-                        void onDispatchReminderWithAttachment(
-                          inv,
-                          automationConfig.preferredEmailEngine === 'email-api' &&
-                            automationCapabilities.emailApiConfigured
-                            ? 'email-api-pdf'
-                            : 'gmail-pdf',
-                          customReminderNote
-                        )
-                      }
-                      className={`min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border ${
-                        payloads.recipientEmail
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent hover:opacity-90 cursor-pointer'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 cursor-not-allowed'
-                      }`}
-                    >
-                      <Mail className="w-3 h-3" aria-hidden="true" />
-                      Auto-Send Email
-                    </button>
-
-                    {automationCapabilities.whatsappCloudConfigured ? (
-                      <button
-                        type="button"
-                        disabled={!payloads.recipientPhone || isBusy}
-                        onClick={() =>
-                          void onDispatchReminderWithAttachment(
-                            inv,
-                            'whatsapp-api-pdf',
-                            customReminderNote
-                          )
-                        }
-                        className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white cursor-pointer"
-                      >
-                        <MessageCircle className="w-3 h-3" aria-hidden="true" />
-                        Auto-Send WhatsApp
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        title="WhatsApp Cloud API not configured — opens manual browser fallback"
-                        onClick={() =>
-                          void onDispatchReminderWithAttachment(
-                            inv,
-                            'whatsapp-manual',
-                            customReminderNote
-                          )
-                        }
-                        className="min-h-[30px] inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <MessageCircle className="w-3 h-3" aria-hidden="true" />
-                        Manual WA
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={!payloads.recipientEmail || isBusy}
-                      title="Manual OS Share Sheet / Email app fallback"
-                      onClick={() =>
-                        void onDispatchReminderWithAttachment(
-                          inv,
-                          'share-pdf',
-                          customReminderNote
-                        )
-                      }
-                      className="min-h-[30px] inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                    >
-                      <Share2 className="w-3 h-3" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Invoice List */}
-      {filtered.length === 0 ? (
-        <div className="py-12 px-4 text-center border border-dashed border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50/50 dark:bg-slate-800/30">
-          <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-            {invoices.length === 0
-              ? 'No saved invoices yet'
-              : 'No invoices match your filter'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-            {invoices.length === 0
-              ? 'Every invoice you download or send is automatically saved here for tracking.'
-              : 'Try clearing your search or switching status filters.'}
-          </p>
-        </div>
-      ) : (
-        <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-          {filtered.map((inv) => {
-            const totals = calculateInvoiceTotalsFor(inv);
-            const hasTds = inv.tdsEnabled && totals.tdsAmount > 0;
-            const displayAmount = hasTds ? totals.netPayable : totals.total;
-            const isCurrent = inv.id === activeInvoiceId;
-            const isPaid = inv.status === 'paid';
-            const isSelected = selectedIds.includes(inv.id);
-            const clientDisplay =
-              inv.client.company.trim() ||
-              inv.client.name.trim() ||
-              'Unnamed Client';
-            const sentLog = getLatestSentLog(inv.id);
-
-            return (
-              <div
-                key={inv.id}
-                className={`p-4 flex flex-col gap-3 transition-colors ${
-                  isCurrent
-                    ? 'bg-blue-50/40 dark:bg-blue-950/20'
-                    : 'bg-white dark:bg-slate-900 hover:bg-slate-50/70 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3 min-w-0">
-                  <div className="flex items-start gap-3 min-w-0">
-                    {!isPaid ? (
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#DDD9CC] dark:border-[#20302A] text-[11px] font-medium uppercase tracking-[0.06em] text-[#5C6761] dark:text-[#9CA9A3]">
+                    <th className="py-3 pl-5 pr-2 w-10">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${inv.invoiceNumber} for automated dispatch`}
-                        checked={isSelected}
-                        onChange={() => toggleSelect(inv.id)}
-                        className="mt-1 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-slate-900 cursor-pointer shrink-0"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Select all visible invoices"
+                        className="w-4 h-4 rounded border-[#C9C4B4] dark:border-[#2B4038] cursor-pointer"
                       />
-                    ) : (
-                      <CheckCircle2
-                        className="mt-0.5 w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
-                        aria-label="Paid"
-                      />
-                    )}
+                    </th>
+                    <th className="py-3 px-3">Invoice</th>
+                    <th className="py-3 px-3">Client</th>
+                    <th className="py-3 px-3">Due</th>
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3 text-right">Amount</th>
+                    <th className="py-3 pl-3 pr-5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200/70 dark:divide-zinc-800/80 text-sm">
+                  {filteredAndSorted.map((inv) => {
+                    const totals = calculateInvoiceTotalsFor(inv);
+                    const overdue = isInvoiceOverdue(inv);
+                    const isActive = inv.id === activeInvoiceId;
+                    const isSelected = selectedIds.includes(inv.id);
+                    const latestSent = getLatestSentLog(inv.id);
+                    const isUnsynced = unsyncedSet.has(inv.id);
+                    const clientName =
+                      inv.client.company || inv.client.name || 'Unnamed Client';
 
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-slate-900 dark:text-white">
-                        <span className="font-mono tabular-nums">
-                          {inv.invoiceNumber || 'Untitled'}
-                        </span>
-                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
-                          ·
-                        </span>
-                        <span className="truncate">{clientDisplay}</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        <span>
-                          {isPaid
-                            ? 'Paid'
-                            : `${STATUS_LABELS[inv.status]} · Due ${inv.dueDate || '—'}`}
-                        </span>
-                        {sentLog && (
-                          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                            · Sent via {CHANNEL_LABELS[sentLog.channel] || sentLog.channel}
-                          </span>
-                        )}
-                        {unsyncedSet.has(inv.id) && (
-                          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                            · Saved on device (Sync pending)
-                          </span>
-                        )}
-                        {inv.client.email && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate max-w-[240px]">
-                              {inv.client.email}
+                    return (
+                      <tr
+                        key={inv.id}
+                        className={`transition-colors ${
+                          isSelected
+                            ? 'bg-zinc-50 dark:bg-[#182621]/60'
+                            : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-800/35'
+                        }`}
+                      >
+                        <td className="py-3.5 pl-5 pr-2 align-middle">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelect(inv.id)}
+                            aria-label={`Select invoice ${inv.invoiceNumber}`}
+                            className="w-4 h-4 rounded border-[#C9C4B4] dark:border-[#2B4038] cursor-pointer"
+                          />
+                        </td>
+
+                        <td className="py-3.5 px-3 align-middle">
+                          <button
+                            type="button"
+                            onClick={() => onLoadInvoice(inv)}
+                            className="font-mono text-xs font-semibold text-[#0F3D34] dark:text-[#F2F4F1] hover:underline cursor-pointer tabular-nums"
+                          >
+                            {inv.invoiceNumber || 'Untitled'}
+                          </button>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
+                            <span className="truncate max-w-[170px]">
+                              {inv.projectTitle || inv.issueDate || 'No project title'}
                             </span>
-                          </>
-                        )}
+                            {isActive && <span>· editing</span>}
+                            {isUnsynced && (
+                              <span className="text-amber-600 dark:text-amber-400">
+                                · local
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-middle">
+                          <div className="text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] truncate max-w-[200px]">
+                            {clientName}
+                          </div>
+                          <div className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] truncate max-w-[200px]">
+                            {inv.client.email || inv.client.phone || 'No contact info'}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                          <div className="font-mono text-xs tabular-nums text-[#2E3834] dark:text-[#C9D3CE]">
+                            {inv.dueDate || '—'}
+                          </div>
+                          <div
+                            className={`text-[11px] tabular-nums ${
+                              overdue
+                                ? 'text-rose-700 dark:text-rose-400 font-medium'
+                                : 'text-[#5C6761] dark:text-[#9CA9A3]'
+                            }`}
+                          >
+                            {formatDueRelative(inv)}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-middle whitespace-nowrap">
+                          <div className="flex flex-col">
+                            <span
+                              className={`text-xs font-medium ${
+                                inv.status === 'paid'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : overdue
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : inv.status === 'sent'
+                                  ? 'text-[#0F3D34] dark:text-[#F2F4F1]'
+                                  : 'text-[#49544F] dark:text-[#9CA9A3]'
+                              }`}
+                            >
+                              {inv.status === 'paid'
+                                ? 'Paid'
+                                : overdue
+                                ? 'Overdue'
+                                : inv.status === 'sent'
+                                ? 'Sent'
+                                : 'Draft'}
+                            </span>
+                            {latestSent ? (
+                              <span className="text-[11px] text-[#6F7A74] dark:text-[#72807A] tabular-nums">
+                                Last sent {latestSent.dispatchedAtIso.slice(0, 10)}
+                              </span>
+                            ) : inv.status !== 'paid' ? (
+                              <span
+                                className={`text-[11px] tabular-nums ${
+                                  dueCandidateIds.has(inv.id)
+                                    ? 'font-medium text-[#B48232] dark:text-[#D8A857]'
+                                    : 'text-[#6F7A74] dark:text-[#72807A]'
+                                }`}
+                              >
+                                {getReminderStatusLabel(
+                                  inv,
+                                  automationConfig.enableScheduledReminders,
+                                  dueCandidateIds.has(inv.id)
+                                )}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-3 align-middle text-right whitespace-nowrap">
+                          {(() => {
+                            const paySummary = getInvoicePaymentSummary(inv);
+                            return (
+                              <>
+                                <div className="font-mono text-xs font-semibold tabular-nums text-[#0F3D34] dark:text-[#F2F4F1]">
+                                  {formatCurrency(totals.netPayable, inv.currency)}
+                                </div>
+                                {paySummary.isPartiallyPaid ? (
+                                  <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400 tabular-nums">
+                                    Due {formatCurrency(paySummary.balanceDue, inv.currency)}
+                                  </div>
+                                ) : inv.tdsEnabled && totals.tdsAmount > 0 ? (
+                                  <div className="text-[11px] text-[#6F7A74] dark:text-[#72807A] tabular-nums">
+                                    net of {inv.tdsRate}% TDS
+                                  </div>
+                                ) : null}
+                              </>
+                            );
+                          })()}
+                        </td>
+
+                        <td className="py-3.5 pl-3 pr-5 align-middle text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1 relative">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewInvoice(inv)}
+                              title="Preview invoice"
+                              aria-label={`Preview ${inv.invoiceNumber}`}
+                              className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            {onOpenPayments && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPayments(inv)}
+                                title="Payments & checkout links"
+                                aria-label={`Payments for ${inv.invoiceNumber}`}
+                                className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void onSaveInvoicePdfToDevice(inv)}
+                              title="Download PDF"
+                              aria-label={`Download PDF ${inv.invoiceNumber}`}
+                              className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-40 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            {inv.status !== 'paid' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void onDispatchReminderWithAttachment(
+                                    inv,
+                                    automationConfig.preferredEmailEngine === 'email-api' &&
+                                      automationCapabilities.emailApiConfigured
+                                      ? 'email-api-pdf'
+                                      : 'gmail-pdf',
+                                    automationConfig.customFollowUpNote
+                                  )
+                                }
+                                title="Send reminder now with PDF attached"
+                                aria-label={`Send reminder for ${inv.invoiceNumber}`}
+                                className={`min-h-[28px] inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors disabled:opacity-40 cursor-pointer ${
+                                  dueCandidateIds.has(inv.id)
+                                    ? 'border-[#B48232]/50 bg-[#FBF7EE] dark:bg-[#1E1C14] text-[#8E6420] dark:text-[#D8A857]'
+                                    : 'border-[#DDD9CC] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#E5EBE7] hover:bg-[#EBE7DC] dark:hover:bg-[#182621]'
+                                }`}
+                              >
+                                <Send className="w-3 h-3" aria-hidden="true" />
+                                Remind
+                              </button>
+                            )}
+                            {inv.status !== 'paid' && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateStatus(inv.id, 'paid')}
+                                title="Mark as paid"
+                                aria-label={`Mark ${inv.invoiceNumber} paid`}
+                                className="p-1.5 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                setOpenMenuId((cur) => (cur === inv.id ? null : inv.id));
+                              }}
+                              aria-label={`More actions for ${inv.invoiceNumber}`}
+                              className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
+                            >
+                              <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+                            </button>
+
+                            {openMenuId === inv.id && (
+                              <div
+                                role="menu"
+                                className="absolute right-0 top-9 z-20 w-52 rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] shadow-lg py-1.5 text-left text-xs"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onLoadInvoice(inv);
+                                  }}
+                                  className="w-full px-3 py-2 text-left text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                >
+                                  Open in Builder
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onDuplicateInvoice(inv);
+                                  }}
+                                  className="w-full px-3 py-2 flex items-center gap-2 text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                  Duplicate
+                                </button>
+                                {onOpenPayments && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onOpenPayments(inv);
+                                    }}
+                                    className="w-full px-3 py-2 flex items-center gap-2 text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                  >
+                                    <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Payments &amp; Links
+                                  </button>
+                                )}
+                                {inv.status !== 'paid' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        void onDispatchReminderWithAttachment(
+                                          inv,
+                                          automationCapabilities.whatsappCloudConfigured
+                                            ? 'whatsapp-api-pdf'
+                                            : 'whatsapp-manual',
+                                          automationConfig.customFollowUpNote
+                                        );
+                                      }}
+                                      className="w-full px-3 py-2 flex items-center gap-2 text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                      {automationCapabilities.whatsappCloudConfigured
+                                        ? 'WhatsApp Cloud PDF'
+                                        : 'WhatsApp Follow-up'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        onUpdateStatus(inv.id, inv.status === 'sent' ? 'draft' : 'sent');
+                                      }}
+                                      className="w-full px-3 py-2 text-left text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                    >
+                                      {inv.status === 'sent' ? 'Move to Draft' : 'Mark as Sent'}
+                                    </button>
+                                  </>
+                                )}
+                                {inv.status === 'paid' && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onUpdateStatus(inv.id, 'sent');
+                                    }}
+                                    className="w-full px-3 py-2 text-left text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                  >
+                                    Reopen as Sent
+                                  </button>
+                                )}
+                                <div className="my-1 border-t border-zinc-200/70 dark:border-[#20302A]" />
+                                {confirmDeleteId === inv.id ? (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      setConfirmDeleteId(null);
+                                      onDeleteInvoice(inv.id);
+                                    }}
+                                    className="w-full px-3 py-2 flex items-center gap-2 font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Confirm Delete
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => setConfirmDeleteId(inv.id)}
+                                    className="w-full px-3 py-2 flex items-center gap-2 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Delete Invoice
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Responsive Mobile Cards */}
+            <div className="md:hidden divide-y divide-zinc-200/70 dark:divide-zinc-800">
+              {filteredAndSorted.map((inv) => {
+                const totals = calculateInvoiceTotalsFor(inv);
+                const overdue = isInvoiceOverdue(inv);
+                return (
+                  <div key={inv.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onLoadInvoice(inv)}
+                          className="font-mono text-xs font-semibold text-[#0F3D34] dark:text-[#F2F4F1] cursor-pointer"
+                        >
+                          {inv.invoiceNumber || 'Untitled'}
+                        </button>
+                        <p className="text-sm font-medium text-[#0F3D34] dark:text-[#F2F4F1] truncate">
+                          {inv.client.company || inv.client.name || 'Unnamed Client'}
+                        </p>
+                        <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3] tabular-nums">
+                          {inv.status === 'paid'
+                            ? 'Paid'
+                            : overdue
+                            ? `Overdue · ${inv.dueDate}`
+                            : `${inv.status === 'sent' ? 'Sent' : 'Draft'} · Due ${inv.dueDate || '—'}`}
+                        </p>
                       </div>
+                      <span className="font-mono text-sm font-semibold tabular-nums text-[#0F3D34] dark:text-[#F2F4F1] shrink-0">
+                        {formatCurrency(totals.netPayable, inv.currency)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onLoadInvoice(inv)}
+                        className="min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#E5EBE7] cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewInvoice(inv)}
+                        className="min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#E5EBE7] cursor-pointer"
+                      >
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onSaveInvoicePdfToDevice(inv)}
+                        className="min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#E5EBE7] cursor-pointer"
+                      >
+                        PDF
+                      </button>
+                      {onOpenPayments && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPayments(inv)}
+                          className="min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#E5EBE7] cursor-pointer"
+                        >
+                          Payments
+                        </button>
+                      )}
+                      {inv.status !== 'paid' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void onDispatchReminderWithAttachment(
+                              inv,
+                              automationConfig.preferredEmailEngine === 'email-api' &&
+                                automationCapabilities.emailApiConfigured
+                                ? 'email-api-pdf'
+                                : 'gmail-pdf',
+                              automationConfig.customFollowUpNote
+                            )
+                          }
+                          className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[#B48232]/40 bg-[#FBF7EE] dark:bg-[#1E1C14] text-[#8E6420] dark:text-[#D8A857] cursor-pointer"
+                        >
+                          <Send className="w-3 h-3" aria-hidden="true" />
+                          Send Reminder
+                        </button>
+                      )}
+                      {inv.status !== 'paid' && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateStatus(inv.id, 'paid')}
+                          className="min-h-[32px] px-2.5 py-1 text-xs font-medium rounded-md bg-emerald-700 text-white cursor-pointer"
+                        >
+                          Mark Paid
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteInvoice(inv.id)}
+                        className="min-h-[32px] px-2.5 py-1 text-xs font-medium text-rose-700 dark:text-rose-400 cursor-pointer"
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
 
-                  <div className="text-right shrink-0">
-                    <span className="block text-sm font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                      {formatCurrency(displayAmount, inv.currency)}
-                    </span>
-                    {hasTds && (
-                      <span className="block text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        Net after TDS
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-1.5 pl-7">
-                  {!isPaid && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateStatus(inv.id, 'paid')}
-                      title="Tag invoice as Paid"
-                      className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                      Tag Paid
-                    </button>
-                  )}
-
-                  {!isPaid && (
-                    <select
-                      aria-label={`Status for ${inv.invoiceNumber}`}
-                      value={inv.status}
-                      onChange={(e) =>
-                        onUpdateStatus(inv.id, e.target.value as InvoiceStatus)
-                      }
-                      className="min-h-[32px] px-2 py-1 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-600"
-                    >
-                      <option value="draft">Draft</option>
-                      <option value="sent">Sent</option>
-                      <option value="paid">Paid</option>
-                    </select>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isExportingPdf}
-                    onClick={() => void onSaveInvoicePdfToDevice(inv)}
-                    aria-label={`Save ${inv.invoiceNumber} PDF to device`}
-                    title="Save PDF to device storage"
-                    className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
-                  >
-                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    PDF
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onLoadInvoice(inv)}
-                    className="min-h-[32px] px-3 py-1 text-xs font-medium text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
-                  >
-                    {isCurrent ? 'Editing' : 'Open'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onDuplicateInvoice(inv)}
-                    aria-label={`Duplicate ${inv.invoiceNumber}`}
-                    title="Duplicate with next invoice number"
-                    className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Copy className="w-4 h-4" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onDeleteInvoice(inv.id)}
-                    aria-label={`Delete ${inv.invoiceNumber}`}
-                    title="Delete invoice"
-                    className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
+      {/* Live Preview Modal */}
+      {previewInvoice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview invoice ${previewInvoice.invoiceNumber}`}
+          className="fixed inset-0 z-50 bg-zinc-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewInvoice(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[92vh] bg-zinc-100 dark:bg-[#0A110F] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-white dark:bg-[#111B18] border-b border-[#DDD9CC] dark:border-[#20302A] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#0F3D34] dark:text-[#F2F4F1] font-mono">
+                  {previewInvoice.invoiceNumber || 'Invoice Preview'}
+                </h2>
+                <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+                  {previewInvoice.client.company || previewInvoice.client.name || 'Client'}
+                </p>
               </div>
-            );
-          })}
+              <div className="flex items-center gap-2">
+                {onOpenPayments && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = previewInvoice;
+                      setPreviewInvoice(null);
+                      onOpenPayments(target);
+                    }}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#182621] text-[#141917] dark:text-[#F2F4F1] cursor-pointer"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                    Payments
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewInvoice;
+                    setPreviewInvoice(null);
+                    onLoadInvoice(target);
+                  }}
+                  className="min-h-[34px] px-3 py-1 text-xs font-medium rounded-lg border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#182621] text-[#141917] dark:text-[#F2F4F1] cursor-pointer"
+                >
+                  Open in Builder
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void onSaveInvoicePdfToDevice(previewInvoice)}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] disabled:opacity-40 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewInvoice(null)}
+                  aria-label="Close preview"
+                  className="p-1.5 rounded-lg text-zinc-500 hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <div className="max-w-[794px] mx-auto">
+                <InvoicePreview invoice={previewInvoice} />
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

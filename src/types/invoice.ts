@@ -6,7 +6,32 @@ export type TemplateId =
   | 'nocturne'
   | 'swiss'
   | 'pastel'
-  | 'sidebar';
+  | 'sidebar'
+  | 'executive'
+  | 'split-header'
+  | 'ledger-pro'
+  | 'atelier'
+  | 'architect'
+  | 'bold-poster'
+  | 'receipt'
+  | 'heritage'
+  | 'cyber-neon'
+  | 'brutalist'
+  | 'y2k-chrome'
+  | 'acid-zine'
+  | 'candy-gradient'
+  | 'retro-arcade'
+  | 'hype-drop'
+  | 'bubble-studio';
+
+export type TemplateCategory =
+  | 'Neon & Pop'
+  | 'Editorial'
+  | 'Modern'
+  | 'Agency'
+  | 'Formal'
+  | 'Dark'
+  | 'Compact';
 
 export type AccentColorId =
   | 'slate'
@@ -30,11 +55,43 @@ export type TaxMode = 'simple' | 'gst';
 
 export type GstRegime = 'cgst_sgst' | 'igst';
 
-export type QrMode = 'auto' | 'upload' | 'none';
+export type QrMode = 'auto' | 'payment-link' | 'upload' | 'none';
+
+export type PaymentProvider =
+  | 'paypal'
+  | 'upi'
+  | 'bank'
+  | 'cash'
+  | 'other';
+
+export interface PaymentRecord {
+  id: string;
+  invoiceId: string;
+  amount: number;
+  currency: CurrencyCode;
+  method: PaymentProvider;
+  paidAtDate: string;
+  reference: string;
+  note: string;
+  source: 'manual';
+  createdAtIso: string;
+}
+
+export type InvoiceFontStyle = 'serif' | 'sans' | 'mono';
+
+export type SheetDensity = 'airy' | 'balanced' | 'compact';
+
+export type CornerStyle = 'sharp' | 'rounded';
 
 export type WizardStep = 1 | 2 | 3 | 4;
 
-export type WorkspaceView = 'builder' | 'saved';
+export type WorkspaceView =
+  | 'overview'
+  | 'builder'
+  | 'saved'
+  | 'clients'
+  | 'templates'
+  | 'followups';
 
 export interface BankDetails {
   accountHolder: string;
@@ -57,6 +114,15 @@ export interface SenderProfile {
   taxId: string;
   websiteOrSocial: string;
   logoDataUrl: string;
+}
+
+export interface SavedPayoutProfile {
+  id: string;
+  label: string;
+  isDefault: boolean;
+  bank: BankDetails;
+  sender: SenderProfile;
+  updatedAt: string;
 }
 
 export interface ClientDetails {
@@ -95,10 +161,16 @@ export interface InvoiceData {
   tdsRate: number;
   notes: string;
   paymentTerms: string;
+  paymentLink?: string;
+  payments?: PaymentRecord[];
   templateId: TemplateId;
   accentColor: AccentColorId;
   customAccentHex: string;
   surfaceTone: SurfaceTone;
+  fontStyle?: InvoiceFontStyle;
+  sheetDensity?: SheetDensity;
+  cornerStyle?: CornerStyle;
+  showAccentBar?: boolean;
   status: InvoiceStatus;
   exportedAt?: string;
   paidAt?: string;
@@ -145,13 +217,18 @@ export type PreferredWhatsAppEngine = 'whatsapp-api' | 'manual';
 export interface AutomationConfig {
   autoSendOnFinalize: boolean;
   enableScheduledReminders: boolean;
+  remindBeforeDueDays?: number;
   remindOnDueDate: boolean;
   remind3DaysOverdue: boolean;
   remind7DaysOverdue: boolean;
+  remind14DaysOverdue?: boolean;
   preferredEmailEngine: PreferredEmailEngine;
   preferredWhatsAppEngine: PreferredWhatsAppEngine;
   autoIncludePdf: boolean;
   customFollowUpNote: string;
+  emailSubjectTemplate?: string;
+  emailBodyTemplate?: string;
+  whatsappBodyTemplate?: string;
 }
 
 export type DispatchChannel = 'gmail' | 'email-api' | 'whatsapp-api' | 'share';

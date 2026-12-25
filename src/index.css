@@ -5,16 +5,140 @@
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: "Fraunces", ui-serif, Georgia, Cambria, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-alabaster: #F3F0E8;
+  --color-parchment: #EBE7DC;
+  --color-spruce: #0F3D34;
+  --color-spruce-hover: #165246;
+  --color-spruce-soft: #E5ECE8;
+  --color-brass: #B48232;
+  --color-brass-light: #D8A857;
+  --color-obsidian: #0A110F;
+  --color-vault: #111B18;
+  --color-vault-border: #20302A;
+}
+
+:root {
+  --surface-canvas: #F3F0E8;
+  --surface-card: #FFFFFF;
+  --surface-subtle: #EBE7DC;
+  --border-hairline: #DDD9CC;
+  --ink-primary: #141917;
+  --ink-secondary: #49544F;
+  --ink-muted: #6F7A74;
+  --brand-primary: #0F3D34;
+  --brand-hover: #165246;
+  --brand-brass: #B48232;
+}
+
+.dark {
+  --surface-canvas: #0A110F;
+  --surface-card: #111B18;
+  --surface-subtle: #182621;
+  --border-hairline: #20302A;
+  --ink-primary: #F2F4F1;
+  --ink-secondary: #9CA9A3;
+  --ink-muted: #72807A;
+  --brand-primary: #34D399;
+  --brand-hover: #6EE7B7;
+  --brand-brass: #D8A857;
 }
 
 @layer base {
+  html {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+  }
+
   body {
     font-family: var(--font-sans);
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
   }
+}
+
+/* Lightweight compositor-only view fade (zero blank-frame wait, zero jank) */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.view-enter {
+  animation: viewFadeIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tpl-card-contain {
+  contain: layout style paint;
+  content-visibility: auto;
+  contain-intrinsic-size: 380px;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Subtle fine editorial paper grain overlay */
+.paper-grain {
+  background-image:
+    radial-gradient(rgba(15, 61, 52, 0.035) 1px, transparent 0),
+    radial-gradient(rgba(180, 130, 50, 0.025) 1px, transparent 0);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+.dark .paper-grain {
+  background-image:
+    radial-gradient(rgba(52, 211, 153, 0.035) 1px, transparent 0),
+    radial-gradient(rgba(216, 168, 87, 0.025) 1px, transparent 0);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+/* Refined architectural hairline scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 61, 52, 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 61, 52, 0.42);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(52, 211, 153, 0.22);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(52, 211, 153, 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {

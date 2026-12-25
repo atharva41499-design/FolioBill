@@ -32,10 +32,14 @@ service cloud.firestore {
     }
 
     // --- Nested Map Validation Blueprints ---
+    // Note: Binding keys once with `let` and checking `keys.size() == N && keys.hasOnly([...])`
+    // is mathematically identical to `hasAll([...]) && hasOnly([...])` while keeping expression
+    // counts well under Firestore's 1,000-expression evaluation limit.
     function isValidBankMap(bank) {
+      let keys = bank is map ? bank.keys() : [];
       return bank is map
-        && bank.keys().hasAll(['accountHolder', 'bankName', 'accountNumber', 'routingCode', 'accountType', 'upiOrHandle', 'bankBranchOrAddress', 'qrMode', 'qrCodeDataUrl'])
-        && bank.keys().hasOnly(['accountHolder', 'bankName', 'accountNumber', 'routingCode', 'accountType', 'upiOrHandle', 'bankBranchOrAddress', 'qrMode', 'qrCodeDataUrl'])
+        && keys.size() == 9
+        && keys.hasOnly(['accountHolder', 'bankName', 'accountNumber', 'routingCode', 'accountType', 'upiOrHandle', 'bankBranchOrAddress', 'qrMode', 'qrCodeDataUrl'])
         && bank.accountHolder is string && bank.accountHolder.size() <= 160
         && bank.bankName is string && bank.bankName.size() <= 160
         && bank.accountNumber is string && bank.accountNumber.size() <= 80
@@ -43,14 +47,15 @@ service cloud.firestore {
         && bank.accountType is string && bank.accountType.size() <= 64
         && bank.upiOrHandle is string && bank.upiOrHandle.size() <= 160
         && bank.bankBranchOrAddress is string && bank.bankBranchOrAddress.size() <= 240
-        && bank.qrMode is string && bank.qrMode.size() <= 16 && (bank.qrMode in ['auto', 'upload', 'none'])
+        && bank.qrMode in ['auto', 'payment-link', 'upload', 'none']
         && bank.qrCodeDataUrl is string && bank.qrCodeDataUrl.size() <= 160000;
     }
 
     function isValidSenderMap(sender) {
+      let keys = sender is map ? sender.keys() : [];
       return sender is map
-        && sender.keys().hasAll(['businessName', 'tagline', 'email', 'phone', 'address', 'taxId', 'websiteOrSocial', 'logoDataUrl'])
-        && sender.keys().hasOnly(['businessName', 'tagline', 'email', 'phone', 'address', 'taxId', 'websiteOrSocial', 'logoDataUrl'])
+        && keys.size() == 8
+        && keys.hasOnly(['businessName', 'tagline', 'email', 'phone', 'address', 'taxId', 'websiteOrSocial', 'logoDataUrl'])
         && sender.businessName is string && sender.businessName.size() <= 160
         && sender.tagline is string && sender.tagline.size() <= 200
         && sender.email is string && sender.email.size() <= 200
@@ -62,9 +67,10 @@ service cloud.firestore {
     }
 
     function isValidClientMap(client) {
+      let keys = client is map ? client.keys() : [];
       return client is map
-        && client.keys().hasAll(['name', 'company', 'email', 'phone', 'address'])
-        && client.keys().hasOnly(['name', 'company', 'email', 'phone', 'address'])
+        && keys.size() == 5
+        && keys.hasOnly(['name', 'company', 'email', 'phone', 'address'])
         && client.name is string && client.name.size() <= 160
         && client.company is string && client.company.size() <= 160
         && client.email is string && client.email.size() <= 200
@@ -74,9 +80,9 @@ service cloud.firestore {
 
     // --- Entity Validation Blueprints ---
     function isValidUserAccount(data, userId) {
-      return data.keys().hasAll(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt'])
-        && isValidId(data.ownerId)
+      let keys = data.keys();
+      return keys.size() == 5
+        && keys.hasOnly(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.email is string && data.email.size() <= 200
@@ -86,13 +92,28 @@ service cloud.firestore {
     }
 
     function isValidUserSettings(data, userId) {
-      return data.keys().hasAll(['ownerId', 'defaultCountryCode', 'themePreference', 'bank', 'sender', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'defaultCountryCode', 'themePreference', 'bank', 'sender', 'createdAt', 'updatedAt'])
-        && isValidId(data.ownerId)
+      let keys = data.keys();
+      return keys.size() == 7
+        && keys.hasOnly(['ownerId', 'defaultCountryCode', 'themePreference', 'bank', 'sender', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.defaultCountryCode is string && data.defaultCountryCode.size() >= 1 && data.defaultCountryCode.size() <= 8
-        && data.themePreference is string && data.themePreference.size() <= 16 && (data.themePreference in ['light', 'dark'])
+        && data.themePreference in ['light', 'dark']
+        && isValidBankMap(data.bank)
+        && isValidSenderMap(data.sender)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayoutProfile(data, userId, profileId) {
+      let keys = data.keys();
+      return keys.size() == 8
+        && keys.hasOnly(['id', 'ownerId', 'label', 'isDefault', 'bank', 'sender', 'createdAt', 'updatedAt'])
+        && data.id == profileId
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.isDefault is bool
         && isValidBankMap(data.bank)
         && isValidSenderMap(data.sender)
         && data.createdAt is timestamp
@@ -100,7 +121,8 @@ service cloud.firestore {
     }
 
     function isValidInvoice(data, userId, invoiceId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'id', 'ownerId', 'invoiceNumber', 'issueDate', 'dueDate', 'currency',
           'projectTitle', 'sender', 'client', 'bank', 'discountType', 'discountValue',
           'taxRate', 'taxMode', 'gstRegime', 'tdsEnabled', 'tdsRate',
@@ -108,32 +130,31 @@ service cloud.firestore {
           'paymentTerms', 'templateId', 'accentColor', 'customAccentHex', 'surfaceTone',
           'status', 'exportedAt', 'paidAt', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && keys.hasOnly([
           'id', 'ownerId', 'invoiceNumber', 'issueDate', 'dueDate', 'currency',
           'projectTitle', 'sender', 'client', 'bank', 'discountType', 'discountValue',
           'taxRate', 'taxMode', 'gstRegime', 'tdsEnabled', 'tdsRate',
           'cachedSubtotal', 'cachedTotal', 'cachedNetPayable', 'itemCount', 'notes',
-          'paymentTerms', 'templateId', 'accentColor', 'customAccentHex', 'surfaceTone',
+          'paymentTerms', 'paymentLink', 'templateId', 'accentColor', 'customAccentHex', 'surfaceTone',
+          'fontStyle', 'sheetDensity', 'cornerStyle', 'showAccentBar',
           'status', 'exportedAt', 'paidAt', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.id)
         && data.id == invoiceId
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.invoiceNumber is string && data.invoiceNumber.size() <= 64
         && data.issueDate is string && data.issueDate.size() <= 32
         && data.dueDate is string && data.dueDate.size() <= 32
-        && data.currency is string && data.currency.size() <= 8 && (data.currency in ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD'])
+        && data.currency in ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD']
         && data.projectTitle is string && data.projectTitle.size() <= 200
         && isValidSenderMap(data.sender)
         && isValidClientMap(data.client)
         && isValidBankMap(data.bank)
-        && data.discountType is string && data.discountType.size() <= 16 && (data.discountType in ['percent', 'fixed'])
+        && data.discountType in ['percent', 'fixed']
         && data.discountValue is number && data.discountValue >= 0
         && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100
-        && data.taxMode is string && data.taxMode.size() <= 16 && (data.taxMode in ['simple', 'gst'])
-        && data.gstRegime is string && data.gstRegime.size() <= 16 && (data.gstRegime in ['cgst_sgst', 'igst'])
+        && data.taxMode in ['simple', 'gst']
+        && data.gstRegime in ['cgst_sgst', 'igst']
         && data.tdsEnabled is bool
         && data.tdsRate is number && data.tdsRate >= 0 && data.tdsRate <= 100
         && data.cachedSubtotal is number && data.cachedSubtotal >= 0
@@ -142,11 +163,16 @@ service cloud.firestore {
         && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 200
         && data.notes is string && data.notes.size() <= 2000
         && data.paymentTerms is string && data.paymentTerms.size() <= 400
-        && data.templateId is string && data.templateId.size() <= 32 && (data.templateId in ['editorial', 'minimal', 'creator', 'classic', 'nocturne', 'swiss', 'pastel', 'sidebar'])
-        && data.accentColor is string && data.accentColor.size() <= 32 && (data.accentColor in ['slate', 'cobalt', 'emerald', 'clay', 'plum', 'rose', 'amber', 'custom'])
-        && data.customAccentHex is string && data.customAccentHex.size() <= 16 && data.customAccentHex.matches('^#[0-9a-fA-F]{6}$')
-        && data.surfaceTone is string && data.surfaceTone.size() <= 16 && (data.surfaceTone in ['light', 'dark'])
-        && data.status is string && data.status.size() <= 16 && (data.status in ['draft', 'sent', 'paid'])
+        && (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 400 && (data.paymentLink == '' || data.paymentLink.matches('^https://.+$'))))
+        && data.templateId in ['editorial', 'minimal', 'creator', 'classic', 'nocturne', 'swiss', 'pastel', 'sidebar', 'executive', 'split-header', 'ledger-pro', 'atelier', 'architect', 'bold-poster', 'receipt', 'heritage', 'cyber-neon', 'brutalist', 'y2k-chrome', 'acid-zine', 'candy-gradient', 'retro-arcade', 'hype-drop', 'bubble-studio']
+        && data.accentColor in ['slate', 'cobalt', 'emerald', 'clay', 'plum', 'rose', 'amber', 'custom']
+        && data.customAccentHex is string && data.customAccentHex.size() == 7 && data.customAccentHex.matches('^#[0-9a-fA-F]{6}$')
+        && data.surfaceTone in ['light', 'dark']
+        && (!('fontStyle' in data) || data.fontStyle in ['serif', 'sans', 'mono'])
+        && (!('sheetDensity' in data) || data.sheetDensity in ['airy', 'balanced', 'compact'])
+        && (!('cornerStyle' in data) || data.cornerStyle in ['sharp', 'rounded'])
+        && (!('showAccentBar' in data) || data.showAccentBar is bool)
+        && data.status in ['draft', 'sent', 'paid']
         && data.exportedAt is string && data.exportedAt.size() <= 64
         && data.paidAt is string && data.paidAt.size() <= 64
         && data.createdAt is timestamp
@@ -154,20 +180,15 @@ service cloud.firestore {
     }
 
     function isValidLineItem(data, userId, invoiceId, itemId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.size() == 10
+        && keys.hasOnly([
           'id', 'ownerId', 'invoiceId', 'sortOrder', 'description',
           'details', 'quantity', 'rate', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'id', 'ownerId', 'invoiceId', 'sortOrder', 'description',
-          'details', 'quantity', 'rate', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
         && data.id == itemId
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
-        && isValidId(data.invoiceId)
         && data.invoiceId == invoiceId
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 500
         && data.description is string && data.description.size() <= 300
@@ -179,61 +200,86 @@ service cloud.firestore {
     }
 
     function isValidAutomationConfig(data, userId, ruleId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
           'remindOnDueDate', 'remind3DaysOverdue', 'remind7DaysOverdue',
           'preferredEmailEngine', 'preferredWhatsAppEngine', 'autoIncludePdf',
           'customFollowUpNote', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && keys.hasOnly([
           'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
-          'remindOnDueDate', 'remind3DaysOverdue', 'remind7DaysOverdue',
+          'remindBeforeDueDays', 'remindOnDueDate', 'remind3DaysOverdue',
+          'remind7DaysOverdue', 'remind14DaysOverdue',
           'preferredEmailEngine', 'preferredWhatsAppEngine', 'autoIncludePdf',
-          'customFollowUpNote', 'createdAt', 'updatedAt'
+          'customFollowUpNote', 'emailSubjectTemplate', 'emailBodyTemplate',
+          'whatsappBodyTemplate', 'createdAt', 'updatedAt'
         ])
-        && isValidId(data.id)
         && data.id == ruleId
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.autoSendOnFinalize is bool
         && data.enableScheduledReminders is bool
+        && (!('remindBeforeDueDays' in data) || (data.remindBeforeDueDays is number && data.remindBeforeDueDays >= 0 && data.remindBeforeDueDays <= 14))
         && data.remindOnDueDate is bool
         && data.remind3DaysOverdue is bool
         && data.remind7DaysOverdue is bool
-        && data.preferredEmailEngine is string && data.preferredEmailEngine.size() <= 24 && (data.preferredEmailEngine in ['gmail', 'email-api'])
-        && data.preferredWhatsAppEngine is string && data.preferredWhatsAppEngine.size() <= 24 && (data.preferredWhatsAppEngine in ['whatsapp-api', 'manual'])
+        && (!('remind14DaysOverdue' in data) || data.remind14DaysOverdue is bool)
+        && data.preferredEmailEngine in ['gmail', 'email-api']
+        && data.preferredWhatsAppEngine in ['whatsapp-api', 'manual']
         && data.autoIncludePdf is bool
         && data.customFollowUpNote is string && data.customFollowUpNote.size() <= 500
+        && (!('emailSubjectTemplate' in data) || (data.emailSubjectTemplate is string && data.emailSubjectTemplate.size() <= 240))
+        && (!('emailBodyTemplate' in data) || (data.emailBodyTemplate is string && data.emailBodyTemplate.size() <= 2000))
+        && (!('whatsappBodyTemplate' in data) || (data.whatsappBodyTemplate is string && data.whatsappBodyTemplate.size() <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidDispatchLog(data, userId, dispatchId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.size() == 13
+        && keys.hasOnly([
           'id', 'ownerId', 'invoiceId', 'invoiceNumber', 'channel',
           'recipient', 'triggerKey', 'status', 'messageId',
           'errorSummary', 'dispatchedAtIso', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'id', 'ownerId', 'invoiceId', 'invoiceNumber', 'channel',
-          'recipient', 'triggerKey', 'status', 'messageId',
-          'errorSummary', 'dispatchedAtIso', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
         && data.id == dispatchId
-        && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && isValidId(data.invoiceId)
         && data.invoiceNumber is string && data.invoiceNumber.size() <= 64
-        && data.channel is string && data.channel.size() <= 24 && (data.channel in ['gmail', 'email-api', 'whatsapp-api', 'share'])
+        && data.channel in ['gmail', 'email-api', 'whatsapp-api', 'share']
         && data.recipient is string && data.recipient.size() <= 200
         && data.triggerKey is string && data.triggerKey.size() <= 64
-        && data.status is string && data.status.size() <= 16 && (data.status in ['sent', 'failed'])
+        && data.status in ['sent', 'failed']
         && data.messageId is string && data.messageId.size() <= 200
         && data.errorSummary is string && data.errorSummary.size() <= 300
         && data.dispatchedAtIso is string && data.dispatchedAtIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data, userId, invoiceId, paymentId) {
+      let keys = data.keys();
+      return keys.size() == 13
+        && keys.hasOnly([
+          'id', 'ownerId', 'invoiceId', 'amount', 'currency', 'method',
+          'paidAtDate', 'reference', 'note', 'source', 'createdAtIso',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == paymentId
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.invoiceId == invoiceId
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.currency in ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD']
+        && data.method in ['stripe', 'razorpay', 'paypal', 'upi', 'bank', 'cash', 'other']
+        && data.paidAtDate is string && data.paidAtDate.size() <= 32
+        && data.reference is string && data.reference.size() <= 120
+        && data.note is string && data.note.size() <= 300
+        && data.source in ['manual', 'stripe', 'razorpay']
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -293,6 +339,30 @@ service cloud.firestore {
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(settingsId);
       }
 
+      // --- Reusable Named Payout & Bank Profiles (Strictly Owner-Only) ---
+      match /payoutProfiles/{profileId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(profileId);
+        allow list: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isValidPayoutProfile(incoming(), userId, profileId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isValidPayoutProfile(incoming(), userId, profileId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'isDefault', 'bank', 'sender', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(profileId);
+      }
+
       // --- User Automation Rules & Follow-up Schedules ---
       match /automation/{ruleId} {
         allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(ruleId);
@@ -314,9 +384,11 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'autoSendOnFinalize', 'enableScheduledReminders', 'remindOnDueDate',
-            'remind3DaysOverdue', 'remind7DaysOverdue', 'preferredEmailEngine',
-            'preferredWhatsAppEngine', 'autoIncludePdf', 'customFollowUpNote', 'updatedAt'
+            'autoSendOnFinalize', 'enableScheduledReminders', 'remindBeforeDueDays',
+            'remindOnDueDate', 'remind3DaysOverdue', 'remind7DaysOverdue',
+            'remind14DaysOverdue', 'preferredEmailEngine', 'preferredWhatsAppEngine',
+            'autoIncludePdf', 'customFollowUpNote', 'emailSubjectTemplate',
+            'emailBodyTemplate', 'whatsappBodyTemplate', 'updatedAt'
           ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(ruleId);
       }
@@ -357,20 +429,21 @@ service cloud.firestore {
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && existing().status != 'paid'
           && (
-            // Action: Tag status (e.g. Mark Sent / Tag Paid)
+            // Action: Tag status (e.g. Mark Sent / Tag Paid / Reopen as Sent)
             (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAt', 'updatedAt']))
             ||
             // Action: Full invoice revision before payment is settled
-            (incoming().diff(existing()).affectedKeys().hasOnly([
-              'invoiceNumber', 'issueDate', 'dueDate', 'currency', 'projectTitle',
-              'sender', 'client', 'bank', 'discountType', 'discountValue', 'taxRate',
-              'taxMode', 'gstRegime', 'tdsEnabled', 'tdsRate',
-              'cachedSubtotal', 'cachedTotal', 'cachedNetPayable', 'itemCount', 'notes',
-              'paymentTerms', 'templateId', 'accentColor', 'customAccentHex', 'surfaceTone',
-              'status', 'exportedAt', 'paidAt', 'updatedAt'
-            ]))
+            (existing().status != 'paid'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'invoiceNumber', 'issueDate', 'dueDate', 'currency', 'projectTitle',
+                'sender', 'client', 'bank', 'discountType', 'discountValue', 'taxRate',
+                'taxMode', 'gstRegime', 'tdsEnabled', 'tdsRate',
+                'cachedSubtotal', 'cachedTotal', 'cachedNetPayable', 'itemCount', 'notes',
+                'paymentTerms', 'paymentLink', 'templateId', 'accentColor', 'customAccentHex', 'surfaceTone',
+                'fontStyle', 'sheetDensity', 'cornerStyle', 'showAccentBar',
+                'status', 'exportedAt', 'paidAt', 'updatedAt'
+              ]))
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(invoiceId);
 
@@ -408,6 +481,32 @@ service cloud.firestore {
             && isValidId(userId)
             && isValidId(invoiceId)
             && isValidId(itemId)
+            && parentInvoiceOwned(userId, invoiceId);
+        }
+
+        // --- Immutable Partial / Full Payment Ledger Subcollection ---
+        match /payments/{paymentId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(invoiceId)
+            && isValidId(paymentId)
+            && parentInvoiceOwned(userId, invoiceId);
+          allow list: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && resource.data.ownerId == request.auth.uid;
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(invoiceId)
+            && isValidId(paymentId)
+            && isValidPaymentRecord(incoming(), userId, invoiceId, paymentId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (parentInvoiceOwned(userId, invoiceId) || parentInvoiceOwnedAfter(userId, invoiceId));
+          allow update: if false;
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(invoiceId)
+            && isValidId(paymentId)
             && parentInvoiceOwned(userId, invoiceId);
         }
       }

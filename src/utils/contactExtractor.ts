@@ -6,6 +6,7 @@ import type {
   InvoiceTotals,
 } from '../types/invoice';
 import { calculateInvoiceTotalsFor, formatCurrency } from './invoiceMath';
+import { sanitizePaymentLinkUrl } from './payments';
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const PHONE_REGEX = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{3,5}(?:[\s.-]?\d{1,4})?/g;
@@ -207,10 +208,12 @@ export function buildEmailDispatchPayload(
 
   const subject = `Invoice ${invoiceTag} from ${senderLabel} — ${formattedTotal}`;
 
+  const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
   const bodyLines = [
     `Hi ${clientLabel},`,
     '',
     `Please find attached Invoice ${invoiceTag}${projectSuffix} for ${formattedTotal}${tdsClause}${duePart}.`,
+    ...(safePayLink ? ['', `Pay securely online: ${safePayLink}`] : []),
     '',
     'Remittance details are included on the attached PDF invoice.',
     '',
@@ -267,7 +270,9 @@ export function buildWhatsAppDispatchPayload(
     : '';
   const dueSuffix = invoice.dueDate ? ` Due ${invoice.dueDate}.` : '';
 
-  const message = `Hi ${clientLabel}, sharing Invoice ${invoiceTag}${projectSuffix} from ${senderLabel} for ${formattedTotal}${tdsClause}.${dueSuffix} Let me know once processed — thank you!`;
+  const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
+  const payClause = safePayLink ? ` Pay online: ${safePayLink}` : '';
+  const message = `Hi ${clientLabel}, sharing Invoice ${invoiceTag}${projectSuffix} from ${senderLabel} for ${formattedTotal}${tdsClause}.${dueSuffix}${payClause} Let me know once processed — thank you!`;
   const cleanDigits = phoneDigits.replace(/\D/g, '');
   const whatsappHref = cleanDigits
     ? `https://wa.me/${cleanDigits}?text=${encodeURIComponent(message)}`
@@ -310,8 +315,10 @@ export function buildOpenInvoiceReminderPayloads(
   const dueText = invoice.dueDate ? ` (due ${invoice.dueDate})` : '';
   const noteSection = customNote.trim() ? `\n\n${customNote.trim()}` : '';
 
+  const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
+  const paySection = safePayLink ? `\n\nPay online: ${safePayLink}` : '';
   const subject = `Friendly Reminder: Invoice ${invoiceTag} — ${formattedTotal}`;
-  const reminderText = `Hi ${clientLabel},\n\nFollowing up on open Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueText}.${noteSection}\n\nPlease let us know if you need the PDF re-sent or have any questions.\n\nThank you,\n${senderLabel}`;
+  const reminderText = `Hi ${clientLabel},\n\nFollowing up on open Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueText}.${noteSection}${paySection}\n\nPlease let us know if you need the PDF re-sent or have any questions.\n\nThank you,\n${senderLabel}`;
 
   const to = contacts.primaryEmail || '';
   const emailHref = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(
@@ -323,7 +330,7 @@ export function buildOpenInvoiceReminderPayloads(
 
   const waMessage = `Hi ${clientLabel}, quick follow-up on Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueText}.${
     customNote.trim() ? ` ${customNote.trim()}` : ''
-  } Thank you!`;
+  }${safePayLink ? ` Pay online: ${safePayLink}` : ''} Thank you!`;
   const digits = contacts.primaryPhone?.e164Digits || '';
   const whatsappHref = digits
     ? `https://wa.me/${digits}?text=${encodeURIComponent(waMessage)}`

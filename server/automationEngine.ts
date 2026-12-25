@@ -919,11 +919,34 @@ export function createAutomationJobStore(storePath = DEFAULT_STORE_PATH) {
     };
   }
 
+  function retryJobForOwner(ownerUid: string, jobId: string): ScheduledDispatchJobSummary | null {
+    const jobs = readAll();
+    const idx = jobs.findIndex((j) => j.id === jobId && j.ownerUid === ownerUid);
+    if (idx < 0) return null;
+    const current = jobs[idx];
+    if (current.status === 'sent' || current.status === 'processing') {
+      return toSummary(current);
+    }
+    const nowIso = new Date().toISOString();
+    const updated: ScheduledDispatchJob = {
+      ...current,
+      status: 'scheduled',
+      attempts: 0,
+      lastError: undefined,
+      sendAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+    jobs[idx] = updated;
+    writeAll(jobs);
+    return toSummary(updated);
+  }
+
   return {
     listForOwner,
     upsertScheduledJobsForOwner,
     cancelJobForOwner,
     cancelJobsForInvoice,
+    retryJobForOwner,
     processDueJobs,
   };
 }

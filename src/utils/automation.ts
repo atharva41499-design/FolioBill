@@ -3,21 +3,65 @@ import type {
   DispatchLogEntry,
   InvoiceData,
 } from '../types/invoice';
-import { buildOpenInvoiceReminderPayloads } from './contactExtractor';
+import {
+  buildOpenInvoiceReminderPayloads,
+  extractContactsFromInvoice,
+} from './contactExtractor';
+import { calculateInvoiceTotalsFor, formatCurrency } from './invoiceMath';
+import { sanitizePaymentLinkUrl } from './payments';
+
+export const DEFAULT_EMAIL_SUBJECT_TEMPLATE =
+  'Friendly Reminder: Invoice {{invoiceNumber}} — {{amount}}';
+
+export const DEFAULT_EMAIL_BODY_TEMPLATE = [
+  'Hi {{client}},',
+  '',
+  'Following up on open Invoice {{invoiceNumber}} from {{businessName}} for {{amount}} (due {{dueDate}}).',
+  '{{note}}',
+  'Please let us know if you need the PDF re-sent or have any questions.',
+  '',
+  'Thank you,',
+  '{{businessName}}',
+].join('\n');
+
+export const DEFAULT_WHATSAPP_BODY_TEMPLATE =
+  'Hi {{client}}, quick follow-up on Invoice {{invoiceNumber}} from {{businessName}} for {{amount}} (due {{dueDate}}).{{noteInline}} Thank you!';
+
+export const TEMPLATE_TOKENS: Array<{ token: string; description: string }> = [
+  { token: '{{client}}', description: 'Client contact name' },
+  { token: '{{company}}', description: 'Client company / brand' },
+  { token: '{{invoiceNumber}}', description: 'Invoice number' },
+  { token: '{{amount}}', description: 'Formatted net amount due' },
+  { token: '{{dueDate}}', description: 'Due date (YYYY-MM-DD)' },
+  { token: '{{businessName}}', description: 'Your business / creator name' },
+  { token: '{{project}}', description: 'Project or campaign title' },
+  { token: '{{upiId}}', description: 'Your UPI / payout handle' },
+  { token: '{{paymentLink}}', description: 'Online payment URL (Stripe, Razorpay, PayPal)' },
+];
 
 export const DEFAULT_AUTOMATION_CONFIG: AutomationConfig = {
   autoSendOnFinalize: false,
   enableScheduledReminders: true,
+  remindBeforeDueDays: 0,
   remindOnDueDate: true,
   remind3DaysOverdue: true,
   remind7DaysOverdue: true,
+  remind14DaysOverdue: false,
   preferredEmailEngine: 'gmail',
   preferredWhatsAppEngine: 'whatsapp-api',
   autoIncludePdf: true,
   customFollowUpNote: '',
+  emailSubjectTemplate: '',
+  emailBodyTemplate: '',
+  whatsappBodyTemplate: '',
 };
 
-export type ReminderTriggerKey = 'on-due' | '3d-overdue' | '7d-overdue';
+export type ReminderTriggerKey =
+  | 'before-due'
+  | 'on-due'
+  | '3d-overdue'
+  | '7d-overdue'
+  | '14d-overdue';
 
 export interface DueReminderCandidate {
   invoice: InvoiceData;
@@ -79,6 +123,16 @@ export function getLocalTodayYmd(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getInvoiceDaysDelta(
+  dueDate: string | undefined,
+  todayYmd: string = getLocalTodayYmd()
+): number | null {
+  const todayMs = parseYmdToUtcMidnightMs(todayYmd);
+  const dueMs = parseYmdToUtcMidnightMs(dueDate || '');
+  if (todayMs === null || dueMs === null) return null;
+  return Math.round((todayMs - dueMs) / 86_400_000);
+}
+
 export function hasSuccessfulDispatchForTrigger(
   logs: DispatchLogEntry[],
   invoiceId: string,
@@ -90,6 +144,99 @@ export function hasSuccessfulDispatchForTrigger(
       entry.triggerKey === triggerKey &&
       entry.status === 'sent'
   );
+}
+
+export function renderFollowUpTemplate(
+  template: string,
+  invoice: InvoiceData,
+  customNote = ''
+): string {
+  const totals = calculateInvoiceTotalsFor(invoice);
+  const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
+  const formattedTotal = formatCurrency(
+    hasTds ? totals.netPayable : totals.total,
+    invoice.currency
+  );
+  const senderLabel =
+    invoice.sender.businessName.trim() ||
+    invoice.bank.accountHolder.trim() ||
+    'Our Studio';
+  const clientLabel =
+    invoice.client.name.trim() || invoice.client.company.trim() || 'there';
+  const companyLabel =
+    invoice.client.company.trim() || invoice.client.name.trim() || 'Client';
+  const cleanNote = customNote.trim();
+
+  const replacements: Record<string, string> = {
+    '{{client}}': clientLabel,
+    '{{company}}': companyLabel,
+    '{{invoiceNumber}}': invoice.invoiceNumber.trim() || 'Invoice',
+    '{{amount}}': formattedTotal,
+    '{{dueDate}}': invoice.dueDate || 'on receipt',
+    '{{businessName}}': senderLabel,
+    '{{project}}': invoice.projectTitle.trim() || 'recent work',
+    '{{upiId}}': invoice.bank.upiOrHandle.trim() || '',
+    '{{paymentLink}}': sanitizePaymentLinkUrl(invoice.paymentLink),
+    '{{note}}': cleanNote ? `\n${cleanNote}\n` : '',
+    '{{noteInline}}': cleanNote ? ` ${cleanNote}` : '',
+  };
+
+  let output = template;
+  for (const [token, val] of Object.entries(replacements)) {
+    output = output.split(token).join(val);
+  }
+  return output.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export function resolveFollowUpMessages(
+  invoice: InvoiceData,
+  config: AutomationConfig,
+  defaultCountryCode = '1'
+) {
+  const fallback = buildOpenInvoiceReminderPayloads(
+    invoice,
+    defaultCountryCode,
+    config.customFollowUpNote
+  );
+  const contacts = extractContactsFromInvoice(invoice, defaultCountryCode);
+
+  const subject = config.emailSubjectTemplate?.trim()
+    ? renderFollowUpTemplate(
+        config.emailSubjectTemplate,
+        invoice,
+        config.customFollowUpNote
+      )
+    : fallback.subject;
+
+  const emailBody = config.emailBodyTemplate?.trim()
+    ? renderFollowUpTemplate(
+        config.emailBodyTemplate,
+        invoice,
+        config.customFollowUpNote
+      )
+    : fallback.reminderText;
+
+  const whatsappBody = config.whatsappBodyTemplate?.trim()
+    ? renderFollowUpTemplate(
+        config.whatsappBodyTemplate,
+        invoice,
+        config.customFollowUpNote
+      )
+    : fallback.reminderText;
+
+  const waDigits = contacts.primaryPhone?.e164Digits || '';
+  const whatsappHref = waDigits
+    ? `https://wa.me/${waDigits}?text=${encodeURIComponent(whatsappBody)}`
+    : `https://wa.me/?text=${encodeURIComponent(whatsappBody)}`;
+
+  return {
+    subject,
+    emailBody,
+    whatsappBody,
+    whatsappHref,
+    recipientEmail: contacts.primaryEmail,
+    recipientPhone: contacts.primaryPhone,
+  };
 }
 
 /**
@@ -107,6 +254,7 @@ export function computeDueReminderCandidates(
   const todayMs = parseYmdToUtcMidnightMs(todayYmd);
   if (todayMs === null) return [];
 
+  const beforeDays = Math.max(0, Math.min(14, config.remindBeforeDueDays ?? 0));
   const candidates: DueReminderCandidate[] = [];
 
   for (const inv of invoices) {
@@ -115,12 +263,14 @@ export function computeDueReminderCandidates(
     if (dueMs === null) continue;
 
     const daysOverdue = Math.round((todayMs - dueMs) / 86_400_000);
-    if (daysOverdue < 0) continue;
 
     let triggerKey: ReminderTriggerKey | null = null;
     let triggerLabel = '';
 
-    if (daysOverdue >= 7 && config.remind7DaysOverdue) {
+    if (daysOverdue >= 14 && config.remind14DaysOverdue) {
+      triggerKey = '14d-overdue';
+      triggerLabel = `${daysOverdue}d overdue (14d+ escalation)`;
+    } else if (daysOverdue >= 7 && config.remind7DaysOverdue) {
       triggerKey = '7d-overdue';
       triggerLabel = `${daysOverdue} days overdue (7d+ rule)`;
     } else if (daysOverdue >= 3 && config.remind3DaysOverdue) {
@@ -129,6 +279,15 @@ export function computeDueReminderCandidates(
     } else if (daysOverdue >= 0 && config.remindOnDueDate) {
       triggerKey = 'on-due';
       triggerLabel = daysOverdue === 0 ? 'Due today' : `${daysOverdue}d past due`;
+    } else if (
+      beforeDays > 0 &&
+      daysOverdue < 0 &&
+      Math.abs(daysOverdue) <= beforeDays
+    ) {
+      triggerKey = 'before-due';
+      triggerLabel = `Due in ${Math.abs(daysOverdue)} ${
+        Math.abs(daysOverdue) === 1 ? 'day' : 'days'
+      }`;
     }
 
     if (!triggerKey) continue;
@@ -136,27 +295,22 @@ export function computeDueReminderCandidates(
       continue;
     }
 
-    const payloads = buildOpenInvoiceReminderPayloads(
-      inv,
-      defaultCountryCode,
-      config.customFollowUpNote
-    );
-    if (!payloads.recipientEmail && !payloads.recipientPhone) {
+    const resolved = resolveFollowUpMessages(inv, config, defaultCountryCode);
+    if (!resolved.recipientEmail && !resolved.recipientPhone) {
       continue;
     }
 
-    const waCaption = payloads.reminderText;
     candidates.push({
       invoice: inv,
       triggerKey,
       triggerLabel,
       daysOverdue,
-      recipientEmail: payloads.recipientEmail,
-      recipientPhoneDigits: payloads.recipientPhone?.e164Digits || null,
-      recipientPhoneFormatted: payloads.recipientPhone?.formatted || null,
-      subject: payloads.subject,
-      emailBody: payloads.reminderText,
-      whatsappBody: waCaption,
+      recipientEmail: resolved.recipientEmail,
+      recipientPhoneDigits: resolved.recipientPhone?.e164Digits || null,
+      recipientPhoneFormatted: resolved.recipientPhone?.formatted || null,
+      subject: resolved.subject,
+      emailBody: resolved.emailBody,
+      whatsappBody: resolved.whatsappBody,
     });
   }
 
@@ -177,11 +331,48 @@ export function buildServerReminderSchedulePlans(
   if (!config.enableScheduledReminders) return [];
   const plans: ScheduledReminderPlan[] = [];
   const nowMs = now.getTime();
+  const beforeDays = Math.max(0, Math.min(14, config.remindBeforeDueDays ?? 0));
 
-  const rules: Array<{ enabled: boolean; offsetDays: number; key: ReminderTriggerKey; label: string }> = [
-    { enabled: config.remindOnDueDate, offsetDays: 0, key: 'on-due', label: 'On due date' },
-    { enabled: config.remind3DaysOverdue, offsetDays: 3, key: '3d-overdue', label: '3 days overdue' },
-    { enabled: config.remind7DaysOverdue, offsetDays: 7, key: '7d-overdue', label: '7 days overdue' },
+  const rules: Array<{
+    enabled: boolean;
+    offsetDays: number;
+    key: ReminderTriggerKey;
+    label: string;
+  }> = [
+    ...(beforeDays > 0
+      ? [
+          {
+            enabled: true,
+            offsetDays: -beforeDays,
+            key: 'before-due' as const,
+            label: `${beforeDays} days before due`,
+          },
+        ]
+      : []),
+    {
+      enabled: config.remindOnDueDate,
+      offsetDays: 0,
+      key: 'on-due',
+      label: 'On due date',
+    },
+    {
+      enabled: config.remind3DaysOverdue,
+      offsetDays: 3,
+      key: '3d-overdue',
+      label: '3 days overdue',
+    },
+    {
+      enabled: config.remind7DaysOverdue,
+      offsetDays: 7,
+      key: '7d-overdue',
+      label: '7 days overdue',
+    },
+    {
+      enabled: Boolean(config.remind14DaysOverdue),
+      offsetDays: 14,
+      key: '14d-overdue',
+      label: '14 days overdue',
+    },
   ];
 
   for (const inv of invoices) {
@@ -189,18 +380,13 @@ export function buildServerReminderSchedulePlans(
     const dueMs = parseYmdToUtcMidnightMs(inv.dueDate || '');
     if (dueMs === null) continue;
 
-    const payloads = buildOpenInvoiceReminderPayloads(
-      inv,
-      defaultCountryCode,
-      config.customFollowUpNote
-    );
-    if (!payloads.recipientEmail && !payloads.recipientPhone) continue;
+    const resolved = resolveFollowUpMessages(inv, config, defaultCountryCode);
+    if (!resolved.recipientEmail && !resolved.recipientPhone) continue;
 
     for (const rule of rules) {
       if (!rule.enabled) continue;
       if (hasSuccessfulDispatchForTrigger(dispatchLogs, inv.id, rule.key)) continue;
 
-      // Schedule at 09:00 UTC on target day (or current timestamp if already past)
       const targetMs = dueMs + rule.offsetDays * 86_400_000 + 9 * 3_600_000;
       const sendAtIso = new Date(Math.max(targetMs, nowMs)).toISOString();
 
@@ -209,11 +395,11 @@ export function buildServerReminderSchedulePlans(
         triggerKey: rule.key,
         triggerLabel: rule.label,
         sendAtIso,
-        recipientEmail: payloads.recipientEmail,
-        recipientPhoneDigits: payloads.recipientPhone?.e164Digits || null,
-        subject: payloads.subject,
-        emailBody: payloads.reminderText,
-        whatsappBody: payloads.reminderText,
+        recipientEmail: resolved.recipientEmail,
+        recipientPhoneDigits: resolved.recipientPhone?.e164Digits || null,
+        subject: resolved.subject,
+        emailBody: resolved.emailBody,
+        whatsappBody: resolved.whatsappBody,
       });
     }
   }

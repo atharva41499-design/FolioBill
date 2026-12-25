@@ -93,7 +93,7 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
       b.bankBranchOrAddress.length <= 240 &&
       typeof b.qrMode === 'string' &&
       b.qrMode.length <= 16 &&
-      ['auto', 'upload', 'none'].includes(b.qrMode) &&
+      ['auto', 'payment-link', 'upload', 'none'].includes(b.qrMode) &&
       typeof b.qrCodeDataUrl === 'string' &&
       b.qrCodeDataUrl.length <= 160000
     );
@@ -176,15 +176,28 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
     'itemCount',
     'notes',
     'paymentTerms',
+    'paymentLink',
     'templateId',
     'accentColor',
     'customAccentHex',
     'surfaceTone',
+    'fontStyle',
+    'sheetDensity',
+    'cornerStyle',
+    'showAccentBar',
     'status',
     'exportedAt',
     'paidAt',
     'createdAt',
     'updatedAt',
+  ];
+
+  const OPTIONAL_INVOICE_KEYS = [
+    'paymentLink',
+    'fontStyle',
+    'sheetDensity',
+    'cornerStyle',
+    'showAccentBar',
   ];
 
   const isValidInvoice = (
@@ -193,8 +206,13 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
     userId: string,
     invoiceId: string
   ): boolean => {
+    const keys = Object.keys(data);
+    const requiredKeys = INVOICE_KEYS.filter((k) => !OPTIONAL_INVOICE_KEYS.includes(k));
+    const keysOk =
+      requiredKeys.every((k) => keys.includes(k)) &&
+      keys.every((k) => INVOICE_KEYS.includes(k));
     return (
-      hasExactKeys(data, INVOICE_KEYS) &&
+      keysOk &&
       isValidId(data.id) &&
       data.id === invoiceId &&
       isValidId(data.ownerId) &&
@@ -248,6 +266,10 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
       data.notes.length <= 2000 &&
       typeof data.paymentTerms === 'string' &&
       data.paymentTerms.length <= 400 &&
+      (!('paymentLink' in data) ||
+        (typeof data.paymentLink === 'string' &&
+          data.paymentLink.length <= 400 &&
+          (data.paymentLink === '' || /^https:\/\/.+$/.test(data.paymentLink)))) &&
       typeof data.templateId === 'string' &&
       data.templateId.length <= 32 &&
       [
@@ -259,6 +281,22 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
         'swiss',
         'pastel',
         'sidebar',
+        'executive',
+        'split-header',
+        'ledger-pro',
+        'atelier',
+        'architect',
+        'bold-poster',
+        'receipt',
+        'heritage',
+        'cyber-neon',
+        'brutalist',
+        'y2k-chrome',
+        'acid-zine',
+        'candy-gradient',
+        'retro-arcade',
+        'hype-drop',
+        'bubble-studio',
       ].includes(data.templateId) &&
       typeof data.accentColor === 'string' &&
       data.accentColor.length <= 32 &&
@@ -271,6 +309,16 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
       typeof data.surfaceTone === 'string' &&
       data.surfaceTone.length <= 16 &&
       ['light', 'dark'].includes(data.surfaceTone) &&
+      (!('fontStyle' in data) ||
+        (typeof data.fontStyle === 'string' &&
+          ['serif', 'sans', 'mono'].includes(data.fontStyle))) &&
+      (!('sheetDensity' in data) ||
+        (typeof data.sheetDensity === 'string' &&
+          ['airy', 'balanced', 'compact'].includes(data.sheetDensity))) &&
+      (!('cornerStyle' in data) ||
+        (typeof data.cornerStyle === 'string' &&
+          ['sharp', 'rounded'].includes(data.cornerStyle))) &&
+      (!('showAccentBar' in data) || typeof data.showAccentBar === 'boolean') &&
       typeof data.status === 'string' &&
       data.status.length <= 16 &&
       ['draft', 'sent', 'paid'].includes(data.status) &&
@@ -323,6 +371,64 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
       data.quantity >= 0 &&
       typeof data.rate === 'number' &&
       data.rate >= 0 &&
+      data.createdAt === SERVER_TIME &&
+      data.updatedAt === SERVER_TIME
+    );
+  };
+
+  const PAYMENT_KEYS = [
+    'id',
+    'ownerId',
+    'invoiceId',
+    'amount',
+    'currency',
+    'method',
+    'paidAtDate',
+    'reference',
+    'note',
+    'source',
+    'createdAtIso',
+    'createdAt',
+    'updatedAt',
+  ];
+
+  const isValidPaymentRecord = (
+    data: DocData,
+    auth: MockAuth | null,
+    userId: string,
+    invoiceId: string,
+    paymentId: string
+  ): boolean => {
+    return (
+      hasExactKeys(data, PAYMENT_KEYS) &&
+      isValidId(data.id) &&
+      data.id === paymentId &&
+      isValidId(data.ownerId) &&
+      data.ownerId === auth?.uid &&
+      data.ownerId === userId &&
+      isValidId(data.invoiceId) &&
+      data.invoiceId === invoiceId &&
+      typeof data.amount === 'number' &&
+      Number.isFinite(data.amount) &&
+      data.amount > 0 &&
+      data.amount <= 1_000_000_000 &&
+      typeof data.currency === 'string' &&
+      data.currency.length <= 8 &&
+      ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD'].includes(data.currency) &&
+      typeof data.method === 'string' &&
+      data.method.length <= 24 &&
+      ['stripe', 'razorpay', 'paypal', 'upi', 'bank', 'cash', 'other'].includes(data.method) &&
+      typeof data.paidAtDate === 'string' &&
+      data.paidAtDate.length <= 32 &&
+      typeof data.reference === 'string' &&
+      data.reference.length <= 120 &&
+      typeof data.note === 'string' &&
+      data.note.length <= 300 &&
+      typeof data.source === 'string' &&
+      data.source.length <= 24 &&
+      ['manual', 'stripe', 'razorpay'].includes(data.source) &&
+      typeof data.createdAtIso === 'string' &&
+      data.createdAtIso.length <= 64 &&
       data.createdAt === SERVER_TIME &&
       data.updatedAt === SERVER_TIME
     );
@@ -455,10 +561,15 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
             'itemCount',
             'notes',
             'paymentTerms',
+            'paymentLink',
             'templateId',
             'accentColor',
             'customAccentHex',
             'surfaceTone',
+            'fontStyle',
+            'sheetDensity',
+            'cornerStyle',
+            'showAccentBar',
             'status',
             'exportedAt',
             'paidAt',
@@ -469,10 +580,12 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
             incoming.ownerId === existing.ownerId &&
             incoming.id === existing.id &&
             incoming.createdAt === existing.createdAt &&
-            incoming.updatedAt === SERVER_TIME &&
-            existing.status !== 'paid';
+            incoming.updatedAt === SERVER_TIME;
 
-          if (!immutableOk || (!isStatusOnly && !isFullRevision)) {
+          if (
+            !immutableOk ||
+            (!isStatusOnly && !(existing.status !== 'paid' && isFullRevision))
+          ) {
             return { allowed: false, reason: 'Failed update immutability/paid/diff gate', lookupCount };
           }
         }
@@ -572,6 +685,43 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
         continue;
       }
 
+      const payMatch = op.path.match(/^users\/([^/]+)\/invoices\/([^/]+)\/payments\/([^/]+)$/);
+      if (payMatch) {
+        const [, userId, invoiceId, paymentId] = payMatch;
+        if (
+          !isVerifiedOwner(auth, userId) ||
+          !isValidId(userId) ||
+          !isValidId(invoiceId) ||
+          !isValidId(paymentId)
+        ) {
+          return { allowed: false, reason: 'Failed owner/id gate on payment', lookupCount };
+        }
+        if (op.type === 'update') {
+          return { allowed: false, reason: 'Payments are immutable (update denied)', lookupCount };
+        }
+        const parentPath = `users/${userId}/invoices/${invoiceId}`;
+        if (op.type === 'delete') {
+          const parentBefore = store.get(parentPath);
+          if (!parentBefore || parentBefore.ownerId !== auth?.uid) {
+            return { allowed: false, reason: 'Parent invoice not owned on payment delete', lookupCount };
+          }
+          continue;
+        }
+        const incoming = { ...(op.data || {}) };
+        if (!isValidPaymentRecord(incoming, auth, userId, invoiceId, paymentId)) {
+          return { allowed: false, reason: 'Failed isValidPaymentRecord', lookupCount };
+        }
+        const parentBefore = store.get(parentPath);
+        const parentAfter = staged.get(parentPath);
+        const parentOwned =
+          Boolean(parentBefore && parentBefore.ownerId === auth?.uid) ||
+          Boolean(parentAfter && parentAfter.ownerId === auth?.uid);
+        if (!parentOwned) {
+          return { allowed: false, reason: 'Parent invoice not owned on payment create', lookupCount };
+        }
+        continue;
+      }
+
       return { allowed: false, reason: 'Matched global default-deny rule', lookupCount };
     }
 
@@ -620,7 +770,10 @@ test('firestore.rules covers all blueprint collections and enforces Eight Pillar
   ]) {
     assert.ok(rules.includes(`function ${helper}`), `Must define ${helper}`);
   }
-  assert.ok(rules.includes('.keys().hasOnly('), 'Must enforce strict key allowlists');
+  assert.ok(
+    rules.includes('.keys().hasOnly(') || rules.includes('keys.hasOnly('),
+    'Must enforce strict key allowlists'
+  );
   assert.ok(rules.includes('.affectedKeys().hasOnly('), 'Must enforce action-based update allowlists');
   assert.ok(rules.includes("existing().status != 'paid'"), 'Must lock financial edits on paid invoices');
   assert.ok(!rules.includes('allow list: if isSignedIn();'), 'Must never allow blanket list access');
@@ -1043,6 +1196,18 @@ test('2. Authenticated user updating their own unpaid invoice succeeds and paid 
     ]).allowed,
     false
   );
+
+  // Reopen as Sent (status-only transition) is allowed for the verified owner
+  assert.equal(
+    sim.commitBatch(authA, [
+      {
+        type: 'update',
+        path: `users/${uidA}/invoices/${invoiceId}`,
+        data: { status: 'sent', paidAt: '', updatedAt: SERVER_TIME },
+      },
+    ]).allowed,
+    true
+  );
 });
 
 test('3. Unauthenticated or unverified user attempting to write an invoice is denied', () => {
@@ -1307,12 +1472,215 @@ test('5. Authenticated user attempting to access (get/list/delete) another user 
   );
 });
 
-test('6. AutomationConfig and immutable DispatchLog rules enforce schema, ownership, and update restrictions', () => {
+test('6. AutomationConfig, 16 template allowlist, and immutable DispatchLog rules enforce schema, ownership, and update restrictions', () => {
   const rules = fs.readFileSync(rulesPath, 'utf8');
   assert.ok(rules.includes('match /automation/{ruleId}'));
   assert.ok(rules.includes('match /dispatches/{dispatchId}'));
   assert.ok(rules.includes("allow update: if false;"));
   assert.ok(rules.includes("'preferredEmailEngine',"));
   assert.ok(rules.includes("'preferredWhatsAppEngine',"));
+  assert.ok(rules.includes("'emailSubjectTemplate'"));
+  assert.ok(rules.includes("'remindBeforeDueDays'"));
+
+  const uid = 'template_check_user';
+  const auth: MockAuth = { uid, token: { email_verified: true } };
+  const sim = createRulesSimulator();
+  const allTemplates = [
+    'editorial',
+    'minimal',
+    'creator',
+    'classic',
+    'nocturne',
+    'swiss',
+    'pastel',
+    'sidebar',
+    'executive',
+    'split-header',
+    'ledger-pro',
+    'atelier',
+    'architect',
+    'bold-poster',
+    'receipt',
+    'heritage',
+    'cyber-neon',
+    'brutalist',
+    'y2k-chrome',
+    'acid-zine',
+    'candy-gradient',
+    'retro-arcade',
+    'hype-drop',
+    'bubble-studio',
+  ] as const;
+
+  for (const tpl of allTemplates) {
+    const inv = createBlankInvoice();
+    inv.id = `inv_tpl_${tpl.replace(/-/g, '_')}`;
+    inv.templateId = tpl;
+    const invoiceId = sanitizeId(inv.id, 'inv');
+    const { mutableFieldsWithoutTimestamp } = buildSanitizedInvoicePayload(inv);
+    const res = sim.commitBatch(auth, [
+      {
+        type: 'create',
+        path: `users/${uid}/invoices/${invoiceId}`,
+        data: {
+          id: invoiceId,
+          ownerId: uid,
+          ...mutableFieldsWithoutTimestamp,
+          createdAt: SERVER_TIME,
+          updatedAt: SERVER_TIME,
+        },
+      },
+    ]);
+    assert.equal(res.allowed, true, `Template ${tpl} should be allowed: ${res.reason}`);
+  }
 });
 
+test('7. Payment link validation, Link QR mode, and immutable InvoicePayment ledger rules enforce HTTPS & ownership', () => {
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+  assert.ok(rules.includes('function isValidPaymentRecord('));
+  assert.ok(rules.includes('match /payments/{paymentId}'));
+  assert.ok(rules.includes("'payment-link'"));
+
+  const uidA = 'pay_owner_a';
+  const uidB = 'pay_owner_b';
+  const authA: MockAuth = { uid: uidA, token: { email_verified: true } };
+  const authB: MockAuth = { uid: uidB, token: { email_verified: true } };
+  const sim = createRulesSimulator();
+
+  // Valid HTTPS payment link + payment-link QR mode succeeds
+  const inv = createBlankInvoice();
+  inv.id = 'inv_pay_1';
+  inv.paymentLink = 'https://paypal.me/northstarstudio';
+  inv.bank.qrMode = 'payment-link';
+  const invPayload = buildSanitizedInvoicePayload(inv);
+  assert.equal(
+    sim.commitBatch(authA, [
+      {
+        type: 'create',
+        path: `users/${uidA}/invoices/${inv.id}`,
+        data: {
+          id: inv.id,
+          ownerId: uidA,
+          ...invPayload.mutableFieldsWithoutTimestamp,
+          createdAt: SERVER_TIME,
+          updatedAt: SERVER_TIME,
+        },
+      },
+    ]).allowed,
+    true
+  );
+
+  // Insecure HTTP or javascript: paymentLink is rejected at rule layer
+  const rawBadData = {
+    id: 'inv_bad_link',
+    ownerId: uidA,
+    ...invPayload.mutableFieldsWithoutTimestamp,
+    paymentLink: 'http://insecure.example/pay',
+    createdAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+  };
+  assert.equal(
+    sim.commitBatch(authA, [
+      { type: 'create', path: `users/${uidA}/invoices/inv_bad_link`, data: rawBadData },
+    ]).allowed,
+    false
+  );
+  assert.equal(
+    sim.commitBatch(authA, [
+      {
+        type: 'create',
+        path: `users/${uidA}/invoices/inv_js_link`,
+        data: { ...rawBadData, id: 'inv_js_link', paymentLink: 'javascript:alert(1)' },
+      },
+    ]).allowed,
+    false
+  );
+
+  // Owner can create payment record under their invoice
+  const paymentDoc: DocData = {
+    id: 'pay_1',
+    ownerId: uidA,
+    invoiceId: inv.id,
+    amount: 250,
+    currency: 'USD',
+    method: 'stripe',
+    paidAtDate: '2026-12-23',
+    reference: 'cs_test_1',
+    note: 'Deposit',
+    source: 'stripe',
+    createdAtIso: '2026-12-23T10:00:00.000Z',
+    createdAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+  };
+  assert.equal(
+    sim.commitBatch(authA, [
+      {
+        type: 'create',
+        path: `users/${uidA}/invoices/${inv.id}/payments/pay_1`,
+        data: paymentDoc,
+      },
+    ]).allowed,
+    true
+  );
+
+  // Payment updates are immutable (denied)
+  assert.equal(
+    sim.commitBatch(authA, [
+      {
+        type: 'update',
+        path: `users/${uidA}/invoices/${inv.id}/payments/pay_1`,
+        data: { amount: 1, updatedAt: SERVER_TIME },
+      },
+    ]).allowed,
+    false
+  );
+
+  // Zero/negative amount denied
+  assert.equal(
+    sim.commitBatch(authA, [
+      {
+        type: 'create',
+        path: `users/${uidA}/invoices/${inv.id}/payments/pay_zero`,
+        data: { ...paymentDoc, id: 'pay_zero', amount: 0 },
+      },
+    ]).allowed,
+    false
+  );
+
+  // Cross-user payment create/delete denied
+  assert.equal(
+    sim.commitBatch(authB, [
+      {
+        type: 'create',
+        path: `users/${uidA}/invoices/${inv.id}/payments/pay_hijack`,
+        data: { ...paymentDoc, id: 'pay_hijack', ownerId: uidB },
+      },
+    ]).allowed,
+    false
+  );
+  assert.equal(
+    sim.commitBatch(authB, [
+      { type: 'delete', path: `users/${uidA}/invoices/${inv.id}/payments/pay_1` },
+    ]).allowed,
+    false
+  );
+});
+
+test('8. Reusable PayoutProfile vault rules enforce strict verified-owner isolation and key validation', () => {
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+  assert.ok(rules.includes('function isValidPayoutProfile('));
+  assert.ok(rules.includes('match /payoutProfiles/{profileId}'));
+  assert.ok(rules.includes('isVerifiedOwner(userId)'));
+  assert.ok(rules.includes('isValidPayoutProfile(incoming(), userId, profileId)'));
+  assert.ok(rules.includes('resource.data.ownerId == request.auth.uid'));
+
+  // Assert no public or unauthenticated read/write bypass exists near payoutProfiles
+  const blockStart = rules.indexOf('match /payoutProfiles/{profileId}');
+  assert.ok(blockStart > 0);
+  const blockEnd = rules.indexOf('\n      }', blockStart);
+  const blockSlice = rules.slice(blockStart, blockEnd > blockStart ? blockEnd : blockStart + 1400);
+  assert.ok(!blockSlice.includes('allow read: if true'));
+  assert.ok(!blockSlice.includes('allow write: if true'));
+  assert.ok(blockSlice.includes('allow get: if isVerifiedOwner(userId)'));
+  assert.ok(blockSlice.includes('allow delete: if isVerifiedOwner(userId)'));
+});

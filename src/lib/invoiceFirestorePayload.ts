@@ -2,14 +2,18 @@ import { EMPTY_BANK_DETAILS, EMPTY_SENDER_PROFILE } from '../data/presets';
 import type {
   AccentColorId,
   BankDetails,
+  CornerStyle,
   CurrencyCode,
   InvoiceData,
+  InvoiceFontStyle,
   InvoiceStatus,
   SenderProfile,
+  SheetDensity,
   TemplateId,
 } from '../types/invoice';
 import { normalizeHexColor } from '../utils/colorPalette';
 import { calculateInvoiceTotals } from '../utils/invoiceMath';
+import { sanitizePaymentLinkUrl } from '../utils/payments';
 
 export const VALID_CURRENCIES: readonly CurrencyCode[] = [
   'USD',
@@ -30,6 +34,97 @@ export const VALID_TEMPLATES: readonly TemplateId[] = [
   'swiss',
   'pastel',
   'sidebar',
+  'executive',
+  'split-header',
+  'ledger-pro',
+  'atelier',
+  'architect',
+  'bold-poster',
+  'receipt',
+  'heritage',
+  'cyber-neon',
+  'brutalist',
+  'y2k-chrome',
+  'acid-zine',
+  'candy-gradient',
+  'retro-arcade',
+  'hype-drop',
+  'bubble-studio',
+];
+
+export const ALLOWED_INVOICE_DOC_KEYS = new Set<string>([
+  'id',
+  'ownerId',
+  'invoiceNumber',
+  'issueDate',
+  'dueDate',
+  'currency',
+  'projectTitle',
+  'sender',
+  'client',
+  'bank',
+  'discountType',
+  'discountValue',
+  'taxRate',
+  'taxMode',
+  'gstRegime',
+  'tdsEnabled',
+  'tdsRate',
+  'cachedSubtotal',
+  'cachedTotal',
+  'cachedNetPayable',
+  'itemCount',
+  'notes',
+  'paymentTerms',
+  'paymentLink',
+  'templateId',
+  'accentColor',
+  'customAccentHex',
+  'surfaceTone',
+  'fontStyle',
+  'sheetDensity',
+  'cornerStyle',
+  'showAccentBar',
+  'status',
+  'exportedAt',
+  'paidAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+export const REQUIRED_INVOICE_DOC_KEYS: readonly string[] = [
+  'id',
+  'ownerId',
+  'invoiceNumber',
+  'issueDate',
+  'dueDate',
+  'currency',
+  'projectTitle',
+  'sender',
+  'client',
+  'bank',
+  'discountType',
+  'discountValue',
+  'taxRate',
+  'taxMode',
+  'gstRegime',
+  'tdsEnabled',
+  'tdsRate',
+  'cachedSubtotal',
+  'cachedTotal',
+  'cachedNetPayable',
+  'itemCount',
+  'notes',
+  'paymentTerms',
+  'templateId',
+  'accentColor',
+  'customAccentHex',
+  'surfaceTone',
+  'status',
+  'exportedAt',
+  'paidAt',
+  'createdAt',
+  'updatedAt',
 ];
 
 export const VALID_ACCENT_COLORS: readonly AccentColorId[] = [
@@ -44,6 +139,16 @@ export const VALID_ACCENT_COLORS: readonly AccentColorId[] = [
 ];
 
 export const VALID_STATUSES: readonly InvoiceStatus[] = ['draft', 'sent', 'paid'];
+
+export const VALID_FONT_STYLES: readonly InvoiceFontStyle[] = ['serif', 'sans', 'mono'];
+
+export const VALID_SHEET_DENSITIES: readonly SheetDensity[] = [
+  'airy',
+  'balanced',
+  'compact',
+];
+
+export const VALID_CORNER_STYLES: readonly CornerStyle[] = ['sharp', 'rounded'];
 
 // Firestore caps document access lookups (exists/get/existsAfter/getAfter) at 20 per writeBatch.
 // With up to 3 parent lookups per line item on create/update, 5 items per batch stays safely <= 15 lookups.
@@ -113,7 +218,11 @@ export function sanitizeBank(bank: Partial<BankDetails> | undefined) {
     upiOrHandle: clamp(safe.upiOrHandle, 160),
     bankBranchOrAddress: clamp(safe.bankBranchOrAddress, 240),
     qrMode:
-      safe.qrMode === 'upload' || safe.qrMode === 'none' ? safe.qrMode : ('auto' as const),
+      safe.qrMode === 'upload' ||
+      safe.qrMode === 'none' ||
+      safe.qrMode === 'payment-link'
+        ? safe.qrMode
+        : ('auto' as const),
     qrCodeDataUrl:
       rawQr.length <= 160_000 && utf8ByteLength(rawQr) <= 160_000 ? rawQr : '',
   };
@@ -222,10 +331,15 @@ export function buildSanitizedInvoicePayload(invoice: InvoiceData) {
     itemCount: sanitizedItems.length,
     notes: clamp(invoice.notes, 2000),
     paymentTerms: clamp(invoice.paymentTerms, 400),
+    paymentLink: sanitizePaymentLinkUrl(invoice.paymentLink),
     templateId: sanitizeEnum(invoice.templateId, VALID_TEMPLATES, 'editorial'),
     accentColor: sanitizeEnum(invoice.accentColor, VALID_ACCENT_COLORS, 'cobalt'),
     customAccentHex: normalizeHexColor(invoice.customAccentHex, '#1D4ED8'),
     surfaceTone: (invoice.surfaceTone === 'dark' ? 'dark' : 'light') as 'light' | 'dark',
+    fontStyle: sanitizeEnum(invoice.fontStyle, VALID_FONT_STYLES, 'sans'),
+    sheetDensity: sanitizeEnum(invoice.sheetDensity, VALID_SHEET_DENSITIES, 'balanced'),
+    cornerStyle: sanitizeEnum(invoice.cornerStyle, VALID_CORNER_STYLES, 'rounded'),
+    showAccentBar: invoice.showAccentBar !== false,
     status: sanitizeEnum(invoice.status, VALID_STATUSES, 'draft'),
     exportedAt: clamp(invoice.exportedAt || '', 64),
     paidAt: clamp(invoice.paidAt || '', 64),

@@ -172,9 +172,15 @@
           "type": "string",
           "maxLength": 400
         },
+        "paymentLink": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "^(|https://.+)$",
+          "description": "Optional HTTPS direct payment link URL (PayPal, Wise, bank link)."
+        },
         "templateId": {
           "type": "string",
-          "enum": ["editorial", "minimal", "creator", "classic", "nocturne", "swiss", "pastel", "sidebar"],
+          "enum": ["editorial", "minimal", "creator", "classic", "nocturne", "swiss", "pastel", "sidebar", "executive", "split-header", "ledger-pro", "atelier", "architect", "bold-poster", "receipt", "heritage", "cyber-neon", "brutalist", "y2k-chrome", "acid-zine", "candy-gradient", "retro-arcade", "hype-drop", "bubble-studio"],
           "maxLength": 32
         },
         "accentColor": {
@@ -191,6 +197,24 @@
           "type": "string",
           "enum": ["light", "dark"],
           "maxLength": 16
+        },
+        "fontStyle": {
+          "type": "string",
+          "enum": ["serif", "sans", "mono"],
+          "maxLength": 16
+        },
+        "sheetDensity": {
+          "type": "string",
+          "enum": ["airy", "balanced", "compact"],
+          "maxLength": 16
+        },
+        "cornerStyle": {
+          "type": "string",
+          "enum": ["sharp", "rounded"],
+          "maxLength": 16
+        },
+        "showAccentBar": {
+          "type": "boolean"
         },
         "status": {
           "type": "string",
@@ -330,9 +354,11 @@
         },
         "autoSendOnFinalize": { "type": "boolean" },
         "enableScheduledReminders": { "type": "boolean" },
+        "remindBeforeDueDays": { "type": "number" },
         "remindOnDueDate": { "type": "boolean" },
         "remind3DaysOverdue": { "type": "boolean" },
         "remind7DaysOverdue": { "type": "boolean" },
+        "remind14DaysOverdue": { "type": "boolean" },
         "preferredEmailEngine": {
           "type": "string",
           "enum": ["gmail", "email-api"],
@@ -347,6 +373,18 @@
         "customFollowUpNote": {
           "type": "string",
           "maxLength": 500
+        },
+        "emailSubjectTemplate": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "emailBodyTemplate": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "whatsappBodyTemplate": {
+          "type": "string",
+          "maxLength": 1000
         },
         "createdAt": {
           "type": "string",
@@ -454,6 +492,132 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "InvoicePayment": {
+      "title": "InvoicePayment",
+      "description": "Immutable partial or full payment record belonging to a parent invoice.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "EUR", "GBP", "INR", "CAD", "AUD", "SGD"],
+          "maxLength": 8
+        },
+        "method": {
+          "type": "string",
+          "enum": ["stripe", "razorpay", "paypal", "upi", "bank", "cash", "other"],
+          "maxLength": 24
+        },
+        "paidAtDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "reference": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "stripe", "razorpay"],
+          "maxLength": 24
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "invoiceId",
+        "amount",
+        "currency",
+        "method",
+        "paidAtDate",
+        "reference",
+        "note",
+        "source",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PayoutProfile": {
+      "title": "PayoutProfile",
+      "description": "Reusable named bank and business sender profile isolated strictly to the account owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "bank": {
+          "type": "object",
+          "description": "Saved bank and payout details snapshot."
+        },
+        "sender": {
+          "type": "object",
+          "description": "Saved sender profile and optional compressed logo."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "label", "isDefault", "bank", "sender", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -464,6 +628,10 @@
     "/users/{userId}/private/{settingsId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
       "description": "Private user bank defaults, sender branding profile, and workspace preferences."
+    },
+    "/users/{userId}/payoutProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PayoutProfile" },
+      "description": "Reusable named bank and business sender profiles strictly isolated to the owner."
     },
     "/users/{userId}/automation/{ruleId}": {
       "schema": { "$ref": "#/entities/AutomationConfig" },
@@ -480,6 +648,10 @@
     "/users/{userId}/invoices/{invoiceId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/InvoiceLineItem" },
       "description": "Line items subcollection for each invoice, synchronized with parent ownership."
+    },
+    "/users/{userId}/invoices/{invoiceId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/InvoicePayment" },
+      "description": "Immutable partial or full payment records synchronized with parent invoice ownership."
     }
   }
 }

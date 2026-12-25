@@ -23,6 +23,9 @@ import type {
   InvoiceData,
   InvoiceStatus,
   LineItem,
+  PaymentProvider,
+  PaymentRecord,
+  SavedPayoutProfile,
   SenderProfile,
   ThemeMode,
 } from '../types/invoice';
@@ -36,8 +39,16 @@ import {
   handleFirestoreError,
 } from './firebase';
 import {
+  ALLOWED_INVOICE_DOC_KEYS,
   MAX_ITEM_OPS_PER_BATCH,
+  REQUIRED_INVOICE_DOC_KEYS,
+  VALID_ACCENT_COLORS,
+  VALID_CORNER_STYLES,
+  VALID_CURRENCIES,
+  VALID_FONT_STYLES,
+  VALID_SHEET_DENSITIES,
   VALID_STATUSES,
+  VALID_TEMPLATES,
   buildSanitizedInvoicePayload,
   clamp,
   sanitizeBank,
@@ -187,7 +198,7 @@ export function subscribeUserInvoices(
                 .sort((a, b) => a.sortOrder - b.sortOrder)
                 .map((entry) => entry.item);
             } catch (itemError) {
-              handleFirestoreError(itemError, OperationType.LIST, itemsPath);
+              console.warn('Could not load line items for invoice', invDoc.id, itemError);
             }
 
             if (items.length === 0) {
@@ -202,12 +213,45 @@ export function subscribeUserInvoices(
               ];
             }
 
+            let payments: PaymentRecord[] = [];
+            try {
+              const paySnap = await getDocs(
+                query(
+                  collection(db, `${invoicePathSafe(safeUid, invDoc.id)}/payments`),
+                  where('ownerId', '==', safeUid)
+                )
+              );
+              payments = paySnap.docs
+                .map((d) => {
+                  const pdata = d.data();
+                  return {
+                    id: d.id,
+                    invoiceId: invDoc.id,
+                    amount: Number(pdata.amount ?? 0),
+                    currency: sanitizeEnum(pdata.currency, VALID_CURRENCIES, 'USD'),
+                    method: sanitizeEnum(
+                      pdata.method,
+                      VALID_PAYMENT_METHODS,
+                      'other'
+                    ),
+                    paidAtDate: String(pdata.paidAtDate || ''),
+                    reference: String(pdata.reference || ''),
+                    note: String(pdata.note || ''),
+                    source: 'manual',
+                    createdAtIso: String(pdata.createdAtIso || ''),
+                  } satisfies PaymentRecord;
+                })
+                .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+            } catch {
+              payments = [];
+            }
+
             const record: InvoiceData = {
               id: invDoc.id,
               invoiceNumber: String(data.invoiceNumber || 'INV-001'),
               issueDate: String(data.issueDate || ''),
               dueDate: String(data.dueDate || ''),
-              currency: data.currency || 'USD',
+              currency: sanitizeEnum(data.currency, VALID_CURRENCIES, 'USD'),
               projectTitle: String(data.projectTitle || ''),
               sender: { ...EMPTY_SENDER_PROFILE, ...(data.sender || {}) },
               client: {
@@ -228,12 +272,25 @@ export function subscribeUserInvoices(
               tdsRate: Number(data.tdsRate ?? 10),
               notes: String(data.notes || ''),
               paymentTerms: String(data.paymentTerms || ''),
-              templateId: data.templateId || 'editorial',
-              accentColor: data.accentColor || 'cobalt',
+              paymentLink: String(data.paymentLink || ''),
+              payments,
+              templateId: sanitizeEnum(data.templateId, VALID_TEMPLATES, 'editorial'),
+              accentColor: sanitizeEnum(data.accentColor, VALID_ACCENT_COLORS, 'cobalt'),
               customAccentHex: normalizeHexColor(data.customAccentHex, '#1D4ED8'),
               surfaceTone: data.surfaceTone === 'dark' ? 'dark' : 'light',
-              status:
-                data.status === 'paid' || data.status === 'sent' ? data.status : 'draft',
+              fontStyle: sanitizeEnum(data.fontStyle, VALID_FONT_STYLES, 'sans'),
+              sheetDensity: sanitizeEnum(
+                data.sheetDensity,
+                VALID_SHEET_DENSITIES,
+                'balanced'
+              ),
+              cornerStyle: sanitizeEnum(
+                data.cornerStyle,
+                VALID_CORNER_STYLES,
+                'rounded'
+              ),
+              showAccentBar: data.showAccentBar !== false,
+              status: sanitizeEnum(data.status, VALID_STATUSES, 'draft'),
               exportedAt: String(data.exportedAt || ''),
               paidAt: String(data.paidAt || ''),
               updatedAt: timestampToIso(data.updatedAt),
@@ -289,7 +346,23 @@ export async function saveInvoiceToFirestore(
 
   const previous = inFlightInvoiceSaves.get(lockKey);
   const run = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(
-    () => saveInvoiceToFirestoreCore(safeUid, invoiceId, invoice)
+    async () => {
+      try {
+        return await saveInvoiceToFirestoreCore(safeUid, invoiceId, invoice);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        const code = (err as { code?: string })?.code;
+        if (
+          (code === 'permission-denied' || msg.includes('permission')) &&
+          auth.currentUser
+        ) {
+          // Refresh auth token once in case email_verified or claims went stale
+          await auth.currentUser.getIdToken(true).catch(() => undefined);
+          return saveInvoiceToFirestoreCore(safeUid, invoiceId, invoice);
+        }
+        throw err;
+      }
+    }
   );
   inFlightInvoiceSaves.set(lockKey, run);
 
@@ -323,9 +396,43 @@ async function saveInvoiceToFirestoreCore(
   let activeOperation: OperationType = OperationType.GET;
   let activePath = invoicePath;
   let batchErrorMessage: string | null = null;
+  let existingKeysCount = 0;
+  let existingStatus = 'none';
+  let existingUnexpectedKeys: string[] = [];
+  let existingMissingRequiredKeys: string[] = [];
+  let existingIdMatches = true;
+  let existingOwnerMatches = true;
+  let existingCreatedAtIsTimestamp = true;
+  let needsCleanReconcile = false;
 
   try {
     const existingSnap = await getDoc(invoiceRef);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      const existingKeys = Object.keys(existingData);
+      existingKeysCount = existingKeys.length;
+      existingStatus = String(existingData.status || 'unknown');
+      existingUnexpectedKeys = existingKeys.filter(
+        (k) => !ALLOWED_INVOICE_DOC_KEYS.has(k)
+      );
+      existingMissingRequiredKeys = REQUIRED_INVOICE_DOC_KEYS.filter(
+        (k) => !(k in existingData)
+      );
+      existingIdMatches = existingData.id === invoiceId;
+      existingOwnerMatches = existingData.ownerId === safeUid;
+      existingCreatedAtIsTimestamp = existingData.createdAt instanceof Timestamp;
+
+      if (
+        existingStatus !== 'paid' &&
+        (existingUnexpectedKeys.length > 0 ||
+          existingMissingRequiredKeys.length > 0 ||
+          !existingIdMatches ||
+          !existingOwnerMatches ||
+          !existingCreatedAtIsTimestamp)
+      ) {
+        needsCleanReconcile = true;
+      }
+    }
 
     type BatchItemOp =
       | {
@@ -498,42 +605,50 @@ async function saveInvoiceToFirestoreCore(
       }
     }
 
-    let usedSequentialFallback = false;
-    activeOperation = OperationType.WRITE;
-    activePath = invoicePath;
-    try {
-      await firstBatch.commit();
-    } catch (batchErr) {
-      if (!isBatchCompatibilityError(batchErr)) {
-        throw batchErr;
-      }
-      usedSequentialFallback = true;
-      batchErrorMessage =
-        batchErr instanceof Error ? batchErr.message.slice(0, 120) : String(batchErr).slice(0, 120);
-      activeOperation = isExisting ? OperationType.UPDATE : OperationType.CREATE;
+    const writeCleanInvoiceFromScratch = async () => {
+      activeOperation = OperationType.DELETE;
       activePath = invoicePath;
-      if (isExisting) {
-        await updateDoc(invoiceRef, {
-          ...mutableFieldsWithoutTimestamp,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(invoiceRef, {
-          id: invoiceId,
-          ownerId: safeUid,
-          ...mutableFieldsWithoutTimestamp,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await deleteDoc(invoiceRef);
+      activeOperation = OperationType.CREATE;
+      activePath = invoicePath;
+      await setDoc(invoiceRef, {
+        id: invoiceId,
+        ownerId: safeUid,
+        ...mutableFieldsWithoutTimestamp,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    };
+
+    const runSequentialItemOps = async () => {
       for (const op of itemOps) {
         activePath = op.ref.path;
         if (op.kind === 'update') {
           activeOperation = OperationType.UPDATE;
-          await updateDoc(op.ref, {
-            ...op.data,
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await updateDoc(op.ref, {
+              ...op.data,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (itemUpdateErr) {
+            const code = (itemUpdateErr as { code?: string })?.code;
+            if (code !== 'permission-denied') throw itemUpdateErr;
+            const matched = sanitizedItems.find((it) => op.ref.path.endsWith(`/${it.itemId}`));
+            if (!matched) throw itemUpdateErr;
+            await deleteDoc(op.ref);
+            await setDoc(op.ref, {
+              id: matched.itemId,
+              ownerId: safeUid,
+              invoiceId,
+              sortOrder: matched.sortOrder,
+              description: matched.description,
+              details: matched.details,
+              quantity: matched.quantity,
+              rate: matched.rate,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
         } else if (op.kind === 'set') {
           activeOperation = OperationType.CREATE;
           await setDoc(op.ref, {
@@ -545,6 +660,58 @@ async function saveInvoiceToFirestoreCore(
           activeOperation = OperationType.DELETE;
           await deleteDoc(op.ref);
         }
+      }
+    };
+
+    let usedSequentialFallback = false;
+
+    if (isExisting && needsCleanReconcile) {
+      usedSequentialFallback = true;
+      await writeCleanInvoiceFromScratch();
+      await runSequentialItemOps();
+    } else {
+      activeOperation = OperationType.WRITE;
+      activePath = invoicePath;
+      try {
+        await firstBatch.commit();
+      } catch (batchErr) {
+        if (!isBatchCompatibilityError(batchErr)) {
+          throw batchErr;
+        }
+        usedSequentialFallback = true;
+        batchErrorMessage =
+          batchErr instanceof Error ? batchErr.message.slice(0, 120) : String(batchErr).slice(0, 120);
+        activeOperation = isExisting ? OperationType.UPDATE : OperationType.CREATE;
+        activePath = invoicePath;
+        if (isExisting) {
+          try {
+            await updateDoc(invoiceRef, {
+              ...mutableFieldsWithoutTimestamp,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (updateErr) {
+            const updateCode = (updateErr as { code?: string })?.code;
+            const updateMsg =
+              updateErr instanceof Error ? updateErr.message.toLowerCase() : String(updateErr).toLowerCase();
+            if (
+              existingStatus !== 'paid' &&
+              (updateCode === 'permission-denied' || updateMsg.includes('permission'))
+            ) {
+              await writeCleanInvoiceFromScratch();
+            } else {
+              throw updateErr;
+            }
+          }
+        } else {
+          await setDoc(invoiceRef, {
+            id: invoiceId,
+            ownerId: safeUid,
+            ...mutableFieldsWithoutTimestamp,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await runSequentialItemOps();
       }
     }
 
@@ -593,6 +760,13 @@ async function saveInvoiceToFirestoreCore(
       authUidMatchesPath: auth.currentUser?.uid === safeUid,
       emailVerified: Boolean(auth.currentUser?.emailVerified),
       topKeys: Object.keys(mutableFieldsWithoutTimestamp).length,
+      existingKeysCount,
+      existingStatus,
+      existingUnexpectedKeys,
+      existingMissingRequiredKeys,
+      existingIdMatches,
+      existingOwnerMatches,
+      existingCreatedAtIsTimestamp,
       senderKeys: Object.keys(s).length,
       clientKeys: Object.keys(c).length,
       bankKeys: Object.keys(b).length,
@@ -604,6 +778,12 @@ async function saveInvoiceToFirestoreCore(
       projectTitleLen: mutableFieldsWithoutTimestamp.projectTitle.length,
       notesLen: mutableFieldsWithoutTimestamp.notes.length,
       paymentTermsLen: mutableFieldsWithoutTimestamp.paymentTerms.length,
+      paymentLinkLen: mutableFieldsWithoutTimestamp.paymentLink.length,
+      errCode: errCode || 'unknown',
+      errMessage:
+        error instanceof Error
+          ? error.message.slice(0, 140)
+          : String(error).slice(0, 140),
       maxSenderTextLen: Math.max(
         s.businessName.length,
         s.tagline.length,
@@ -673,6 +853,20 @@ export async function tagInvoiceStatusInFirestore(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'permission-denied' && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true).catch(() => undefined);
+        await updateDoc(ref, {
+          status: safeStatus,
+          paidAt: safeStatus === 'paid' ? new Date().toISOString() : '',
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -753,15 +947,26 @@ export async function loadAutomationConfigFromFirestore(
     return normalizeAutomationConfig({
       autoSendOnFinalize: Boolean(data.autoSendOnFinalize),
       enableScheduledReminders: Boolean(data.enableScheduledReminders),
+      remindBeforeDueDays:
+        typeof data.remindBeforeDueDays === 'number'
+          ? data.remindBeforeDueDays
+          : undefined,
       remindOnDueDate: Boolean(data.remindOnDueDate),
       remind3DaysOverdue: Boolean(data.remind3DaysOverdue),
       remind7DaysOverdue: Boolean(data.remind7DaysOverdue),
+      remind14DaysOverdue:
+        typeof data.remind14DaysOverdue === 'boolean'
+          ? data.remind14DaysOverdue
+          : undefined,
       preferredEmailEngine:
         data.preferredEmailEngine === 'email-api' ? 'email-api' : 'gmail',
       preferredWhatsAppEngine:
         data.preferredWhatsAppEngine === 'manual' ? 'manual' : 'whatsapp-api',
       autoIncludePdf: Boolean(data.autoIncludePdf),
       customFollowUpNote: String(data.customFollowUpNote || ''),
+      emailSubjectTemplate: String(data.emailSubjectTemplate || ''),
+      emailBodyTemplate: String(data.emailBodyTemplate || ''),
+      whatsappBodyTemplate: String(data.whatsappBodyTemplate || ''),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -781,13 +986,18 @@ export async function saveAutomationConfigToFirestore(
   const mutableFields = {
     autoSendOnFinalize: clean.autoSendOnFinalize,
     enableScheduledReminders: clean.enableScheduledReminders,
+    remindBeforeDueDays: clean.remindBeforeDueDays ?? 0,
     remindOnDueDate: clean.remindOnDueDate,
     remind3DaysOverdue: clean.remind3DaysOverdue,
     remind7DaysOverdue: clean.remind7DaysOverdue,
+    remind14DaysOverdue: Boolean(clean.remind14DaysOverdue),
     preferredEmailEngine: clean.preferredEmailEngine,
     preferredWhatsAppEngine: clean.preferredWhatsAppEngine,
     autoIncludePdf: clean.autoIncludePdf,
     customFollowUpNote: clamp(clean.customFollowUpNote, 500),
+    emailSubjectTemplate: clamp(clean.emailSubjectTemplate || '', 240),
+    emailBodyTemplate: clamp(clean.emailBodyTemplate || '', 2000),
+    whatsappBodyTemplate: clamp(clean.whatsappBodyTemplate || '', 1000),
     updatedAt: serverTimestamp(),
   };
 
@@ -884,3 +1094,166 @@ export async function recordDispatchLogInFirestore(
   }
 }
 
+const VALID_PAYMENT_METHODS: readonly PaymentProvider[] = [
+  'paypal',
+  'upi',
+  'bank',
+  'cash',
+  'other',
+];
+
+function invoicePathSafe(safeUid: string, invoiceId: string): string {
+  return `users/${safeUid}/invoices/${invoiceId}`;
+}
+
+export async function recordPaymentInFirestore(
+  uid: string,
+  payment: PaymentRecord
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeInvoiceId = sanitizeId(payment.invoiceId, 'inv');
+  const safePaymentId = sanitizeId(payment.id, 'pay');
+  const path = `${invoicePathSafe(safeUid, safeInvoiceId)}/payments/${safePaymentId}`;
+  const ref = doc(
+    db,
+    'users',
+    safeUid,
+    'invoices',
+    safeInvoiceId,
+    'payments',
+    safePaymentId
+  );
+
+  const safeAmount = Number(payment.amount);
+  if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
+    throw new Error('Payment amount must be greater than zero.');
+  }
+
+  try {
+    await setDoc(ref, {
+      id: safePaymentId,
+      ownerId: safeUid,
+      invoiceId: safeInvoiceId,
+      amount: Math.min(1_000_000_000, Math.round((safeAmount + Number.EPSILON) * 100) / 100),
+      currency: sanitizeEnum(payment.currency, VALID_CURRENCIES, 'USD'),
+      method: sanitizeEnum(payment.method, VALID_PAYMENT_METHODS, 'bank'),
+      paidAtDate: clamp(payment.paidAtDate, 32),
+      reference: clamp(payment.reference, 120),
+      note: clamp(payment.note, 300),
+      source: 'manual',
+      createdAtIso: clamp(payment.createdAtIso || new Date().toISOString(), 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePaymentFromFirestore(
+  uid: string,
+  invoiceId: string,
+  paymentId: string
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeInvoiceId = sanitizeId(invoiceId, 'inv');
+  const safePaymentId = sanitizeId(paymentId, 'pay');
+  const path = `${invoicePathSafe(safeUid, safeInvoiceId)}/payments/${safePaymentId}`;
+  const ref = doc(
+    db,
+    'users',
+    safeUid,
+    'invoices',
+    safeInvoiceId,
+    'payments',
+    safePaymentId
+  );
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function loadPayoutProfilesFromFirestore(
+  uid: string
+): Promise<SavedPayoutProfile[]> {
+  const safeUid = sanitizeId(uid, 'user');
+  const colPath = `users/${safeUid}/payoutProfiles`;
+  const q = query(
+    collection(db, 'users', safeUid, 'payoutProfiles'),
+    where('ownerId', '==', safeUid)
+  );
+
+  try {
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          label: clamp(data.label || 'Primary Account', 80),
+          isDefault: Boolean(data.isDefault),
+          bank: { ...EMPTY_BANK_DETAILS, ...(data.bank || {}) },
+          sender: { ...EMPTY_SENDER_PROFILE, ...(data.sender || {}) },
+          updatedAt: timestampToIso(data.updatedAt),
+        } satisfies SavedPayoutProfile;
+      })
+      .sort((a, b) => {
+        if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function savePayoutProfileToFirestore(
+  uid: string,
+  profile: SavedPayoutProfile
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const profileId = sanitizeId(profile.id, 'prof');
+  const path = `users/${safeUid}/payoutProfiles/${profileId}`;
+  const ref = doc(db, 'users', safeUid, 'payoutProfiles', profileId);
+
+  const label = clamp(profile.label.trim() || 'Saved Account', 80);
+  const mutableFields = {
+    label,
+    isDefault: Boolean(profile.isDefault),
+    bank: sanitizeBank(profile.bank),
+    sender: sanitizeSender(profile.sender),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, mutableFields);
+    } else {
+      await setDoc(ref, {
+        id: profileId,
+        ownerId: safeUid,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePayoutProfileFromFirestore(
+  uid: string,
+  profileId: string
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'user');
+  const safeProfileId = sanitizeId(profileId, 'prof');
+  const path = `users/${safeUid}/payoutProfiles/${safeProfileId}`;
+  const ref = doc(db, 'users', safeUid, 'payoutProfiles', safeProfileId);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

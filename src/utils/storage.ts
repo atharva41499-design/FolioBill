@@ -4,11 +4,13 @@ import type {
   BankDetails,
   DispatchLogEntry,
   InvoiceData,
+  SavedPayoutProfile,
   SenderProfile,
   ThemeMode,
 } from '../types/invoice';
 import { DEFAULT_AUTOMATION_CONFIG } from './automation';
 import { hasAnyBankDetails } from './invoiceMath';
+import { sanitizePaymentLinkUrl } from './payments';
 
 export type StorageScope = { kind: 'guest' } | { kind: 'user'; uid: string };
 
@@ -30,6 +32,7 @@ const GUEST_KEYS = {
   theme: 'settled.guest.theme.v1',
   automation: 'settled.guest.automation.v1',
   dispatches: 'settled.guest.dispatches.v1',
+  payoutProfiles: 'settled.guest.payoutProfiles.v1',
 };
 
 function userDraftKey(uid: string): string {
@@ -178,6 +181,22 @@ const VALID_TEMPLATES = [
   'swiss',
   'pastel',
   'sidebar',
+  'executive',
+  'split-header',
+  'ledger-pro',
+  'atelier',
+  'architect',
+  'bold-poster',
+  'receipt',
+  'heritage',
+  'cyber-neon',
+  'brutalist',
+  'y2k-chrome',
+  'acid-zine',
+  'candy-gradient',
+  'retro-arcade',
+  'hype-drop',
+  'bubble-studio',
 ] as const;
 const VALID_ACCENT_COLORS = [
   'slate',
@@ -206,7 +225,9 @@ export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
   const normalizedBank: BankDetails = {
     ...bankMerged,
     qrMode:
-      bankMerged.qrMode === 'upload' || bankMerged.qrMode === 'none'
+      bankMerged.qrMode === 'upload' ||
+      bankMerged.qrMode === 'none' ||
+      bankMerged.qrMode === 'payment-link'
         ? bankMerged.qrMode
         : 'auto',
     qrCodeDataUrl: typeof bankMerged.qrCodeDataUrl === 'string' ? bankMerged.qrCodeDataUrl : '',
@@ -241,6 +262,8 @@ export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
     tdsRate: typeof raw.tdsRate === 'number' && Number.isFinite(raw.tdsRate) ? raw.tdsRate : 10,
     notes: raw.notes ?? '',
     paymentTerms: raw.paymentTerms ?? '',
+    paymentLink: sanitizePaymentLinkUrl(raw.paymentLink),
+    payments: Array.isArray(raw.payments) ? raw.payments : [],
     templateId: pickValid(raw.templateId, VALID_TEMPLATES, 'editorial'),
     accentColor: pickValid(raw.accentColor, VALID_ACCENT_COLORS, 'cobalt'),
     customAccentHex:
@@ -248,6 +271,10 @@ export function normalizeLoadedInvoice(raw: Partial<InvoiceData>): InvoiceData {
         ? raw.customAccentHex.trim().toUpperCase()
         : '#1D4ED8',
     surfaceTone: raw.surfaceTone === 'dark' ? 'dark' : 'light',
+    fontStyle: pickValid(raw.fontStyle, ['serif', 'sans', 'mono'] as const, 'sans'),
+    sheetDensity: pickValid(raw.sheetDensity, ['airy', 'balanced', 'compact'] as const, 'balanced'),
+    cornerStyle: pickValid(raw.cornerStyle, ['sharp', 'rounded'] as const, 'rounded'),
+    showAccentBar: raw.showAccentBar !== false,
     status: pickValid(raw.status, VALID_STATUSES, 'draft'),
     exportedAt: raw.exportedAt ?? '',
     paidAt: raw.paidAt ?? '',
@@ -279,6 +306,29 @@ export function loadGuestSenderProfile(): SenderProfile {
 
 export function saveGuestSenderProfile(sender: SenderProfile): void {
   safeWriteJson(getLocalStorage(), GUEST_KEYS.sender, sender);
+}
+
+export function loadGuestPayoutProfiles(): SavedPayoutProfile[] {
+  const raw = safeReadJson<Partial<SavedPayoutProfile>[]>(
+    getLocalStorage(),
+    GUEST_KEYS.payoutProfiles,
+    []
+  );
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => item && typeof item === 'object' && typeof item.id === 'string')
+    .map((item) => ({
+      id: String(item.id),
+      label: typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 80) : 'Saved Account',
+      isDefault: Boolean(item.isDefault),
+      bank: { ...EMPTY_BANK_DETAILS, ...(item.bank || {}) },
+      sender: { ...EMPTY_SENDER_PROFILE, ...(item.sender || {}) },
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+    }));
+}
+
+export function saveGuestPayoutProfiles(profiles: SavedPayoutProfile[]): void {
+  safeWriteJson(getLocalStorage(), GUEST_KEYS.payoutProfiles, profiles);
 }
 
 export function loadGuestSavedInvoices(): InvoiceData[] {
@@ -555,12 +605,18 @@ function userDispatchesKey(uid: string): string {
 export function normalizeAutomationConfig(
   raw?: Partial<AutomationConfig> | null
 ): AutomationConfig {
+  const rawBeforeDays =
+    typeof raw?.remindBeforeDueDays === 'number' && Number.isFinite(raw.remindBeforeDueDays)
+      ? Math.max(0, Math.min(14, Math.round(raw.remindBeforeDueDays)))
+      : DEFAULT_AUTOMATION_CONFIG.remindBeforeDueDays ?? 0;
+
   return {
     autoSendOnFinalize: Boolean(raw?.autoSendOnFinalize),
     enableScheduledReminders:
       raw?.enableScheduledReminders !== undefined
         ? Boolean(raw.enableScheduledReminders)
         : DEFAULT_AUTOMATION_CONFIG.enableScheduledReminders,
+    remindBeforeDueDays: rawBeforeDays,
     remindOnDueDate:
       raw?.remindOnDueDate !== undefined
         ? Boolean(raw.remindOnDueDate)
@@ -573,6 +629,10 @@ export function normalizeAutomationConfig(
       raw?.remind7DaysOverdue !== undefined
         ? Boolean(raw.remind7DaysOverdue)
         : DEFAULT_AUTOMATION_CONFIG.remind7DaysOverdue,
+    remind14DaysOverdue:
+      raw?.remind14DaysOverdue !== undefined
+        ? Boolean(raw.remind14DaysOverdue)
+        : Boolean(DEFAULT_AUTOMATION_CONFIG.remind14DaysOverdue),
     preferredEmailEngine:
       raw?.preferredEmailEngine === 'email-api' ? 'email-api' : 'gmail',
     preferredWhatsAppEngine:
@@ -584,6 +644,18 @@ export function normalizeAutomationConfig(
     customFollowUpNote:
       typeof raw?.customFollowUpNote === 'string'
         ? raw.customFollowUpNote.slice(0, 500)
+        : '',
+    emailSubjectTemplate:
+      typeof raw?.emailSubjectTemplate === 'string'
+        ? raw.emailSubjectTemplate.slice(0, 240)
+        : '',
+    emailBodyTemplate:
+      typeof raw?.emailBodyTemplate === 'string'
+        ? raw.emailBodyTemplate.slice(0, 2000)
+        : '',
+    whatsappBodyTemplate:
+      typeof raw?.whatsappBodyTemplate === 'string'
+        ? raw.whatsappBodyTemplate.slice(0, 1000)
         : '',
   };
 }

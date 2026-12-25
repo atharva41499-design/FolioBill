@@ -40,13 +40,13 @@ export function WorkspaceConfirmDialog({
       }}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-4"
+        className="w-full max-w-md rounded-lg bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] shadow-2xl p-6 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <h2
             id="workspace-confirm-title"
-            className="text-base font-semibold text-slate-900 dark:text-white"
+            className="text-base font-semibold text-[#0F3D34] dark:text-[#F2F4F1]"
           >
             {title}
           </h2>
@@ -55,18 +55,18 @@ export function WorkspaceConfirmDialog({
             disabled={isBusy}
             onClick={onCancel}
             aria-label="Close confirmation dialog"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer disabled:opacity-40"
+            className="p-1 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer disabled:opacity-40"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+        <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
           {description}
         </p>
 
         {detailItems && detailItems.length > 0 && (
-          <ul className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 space-y-1">
+          <ul className="px-3.5 py-2.5 rounded-md bg-zinc-50 dark:bg-[#182621]/70 border border-[#DDD9CC] dark:border-[#20302A] text-xs text-[#2E3834] dark:text-[#E5EBE7] space-y-1">
             {detailItems.map((item) => (
               <li key={item} className="truncate">
                 • {item}
@@ -80,7 +80,7 @@ export function WorkspaceConfirmDialog({
             type="button"
             disabled={isBusy}
             onClick={onCancel}
-            className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40"
+            className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer disabled:opacity-40"
           >
             {cancelLabel}
           </button>
@@ -90,7 +90,7 @@ export function WorkspaceConfirmDialog({
               type="button"
               disabled={isBusy}
               onClick={onSecondary}
-              className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-40"
+              className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#182621] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer disabled:opacity-40"
             >
               {secondaryLabel}
             </button>
@@ -100,7 +100,7 @@ export function WorkspaceConfirmDialog({
             type="button"
             disabled={isBusy}
             onClick={onConfirm}
-            className="min-h-[38px] px-4 py-1.5 text-xs font-medium rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+            className="min-h-[38px] px-4 py-1.5 text-xs font-medium rounded-lg bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] cursor-pointer disabled:opacity-50"
           >
             {isBusy ? 'Working...' : confirmLabel}
           </button>

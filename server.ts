@@ -345,6 +345,31 @@ app.post(
 );
 
 app.post(
+  '/api/automation/jobs/:jobId/retry',
+  requireVerifiedFirebaseUser,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const ownerUid = req.authUid;
+    if (!ownerUid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const jobId = clampText(req.params.jobId, 64);
+    const updated = jobStore.retryJobForOwner(ownerUid, jobId);
+    if (!updated) {
+      res.status(404).json({ error: 'Scheduled job not found.' });
+      return;
+    }
+    const runResult = await jobStore.processDueJobs({ ownerUid });
+    res.json({
+      ok: true,
+      job: updated,
+      runResult,
+      jobs: jobStore.listForOwner(ownerUid),
+    });
+  }
+);
+
+app.post(
   '/api/automation/jobs/clear-invoice/:invoiceId',
   requireVerifiedFirebaseUser,
   (req: AuthenticatedRequest, res: Response) => {
