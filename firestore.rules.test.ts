@@ -611,7 +611,7 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
             return { allowed: false, reason: 'Exceeded 20 batch lookup limit', lookupCount };
           }
           const parentBefore = store.get(parentPath);
-          if (!parentBefore || parentBefore.ownerId !== auth?.uid) {
+          if (parentBefore && parentBefore.ownerId !== auth?.uid) {
             return { allowed: false, reason: 'Parent invoice not owned on delete', lookupCount };
           }
           continue;
@@ -702,7 +702,7 @@ function createRulesSimulator(initialDocs: Record<string, DocData> = {}) {
         const parentPath = `users/${userId}/invoices/${invoiceId}`;
         if (op.type === 'delete') {
           const parentBefore = store.get(parentPath);
-          if (!parentBefore || parentBefore.ownerId !== auth?.uid) {
+          if (parentBefore && parentBefore.ownerId !== auth?.uid) {
             return { allowed: false, reason: 'Parent invoice not owned on payment delete', lookupCount };
           }
           continue;
@@ -1684,3 +1684,64 @@ test('8. Reusable PayoutProfile vault rules enforce strict verified-owner isolat
   assert.ok(blockSlice.includes('allow get: if isVerifiedOwner(userId)'));
   assert.ok(blockSlice.includes('allow delete: if isVerifiedOwner(userId)'));
 });
+
+test('9. Verified owner can clean up orphaned line items and payment docs after parent invoice removal while cross-user delete stays blocked', () => {
+  const uidA = 'HbK3vtA6AaTq3a896gPmgKFHlY83';
+  const uidB = 'user_other_9';
+  const authA: MockAuth = { uid: uidA, token: { email_verified: true } };
+  const authB: MockAuth = { uid: uidB, token: { email_verified: true } };
+  const persistedTs = new Date('2026-12-23T10:00:00.000Z');
+  const sim = createRulesSimulator({
+    [`users/${uidA}/invoices/inv_orphan_1/items/item_1`]: {
+      id: 'item_1',
+      ownerId: uidA,
+      invoiceId: 'inv_orphan_1',
+      sortOrder: 0,
+      description: 'Orphaned line',
+      details: '',
+      quantity: 1,
+      rate: 500,
+      createdAt: persistedTs,
+      updatedAt: persistedTs,
+    },
+    [`users/${uidA}/invoices/inv_orphan_1/payments/pay_1`]: {
+      id: 'pay_1',
+      ownerId: uidA,
+      invoiceId: 'inv_orphan_1',
+      amount: 500,
+      currency: 'USD',
+      method: 'bank',
+      paidAtDate: '2026-12-23',
+      reference: 'WIRE-1',
+      note: '',
+      source: 'manual',
+      createdAtIso: '2026-12-23T10:00:00.000Z',
+      createdAt: persistedTs,
+      updatedAt: persistedTs,
+    },
+  });
+
+  // Cross-user delete still denied
+  assert.equal(
+    sim.commitBatch(authB, [
+      { type: 'delete', path: `users/${uidA}/invoices/inv_orphan_1/items/item_1` },
+    ]).allowed,
+    false
+  );
+  assert.equal(
+    sim.commitBatch(authB, [
+      { type: 'delete', path: `users/${uidA}/invoices/inv_orphan_1/payments/pay_1` },
+    ]).allowed,
+    false
+  );
+
+  // Verified owner orphan cleanup succeeds
+  assert.equal(
+    sim.commitBatch(authA, [
+      { type: 'delete', path: `users/${uidA}/invoices/inv_orphan_1/items/item_1` },
+      { type: 'delete', path: `users/${uidA}/invoices/inv_orphan_1/payments/pay_1` },
+    ]).allowed,
+    true
+  );
+});
+

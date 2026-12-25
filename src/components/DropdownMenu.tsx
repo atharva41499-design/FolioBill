@@ -66,8 +66,8 @@ export function DropdownMenu({
         <div
           role="menu"
           className={`absolute ${
-            align === 'right' ? 'right-0' : 'left-0'
-          } mt-1.5 ${widthClass} z-50 rounded-lg bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] shadow-[0_16px_40px_-14px_rgba(15,61,52,0.24)] py-1.5 view-enter`}
+            align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left'
+          } mt-1.5 ${widthClass} z-50 rounded-lg bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] shadow-[0_16px_40px_-14px_rgba(15,61,52,0.24)] py-1.5 menu-pop`}
         >
           {options.map((opt) => (
             <div key={opt.id}>
@@ -82,7 +82,7 @@ export function DropdownMenu({
                   setOpen(false);
                   opt.onSelect();
                 }}
-                className={`w-full px-3 py-2 text-left flex items-start gap-2.5 text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`group w-full min-h-[38px] px-3 py-2 text-left flex items-start gap-2.5 text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   opt.danger
                     ? 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30'
                     : 'text-[#141917] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/75 dark:hover:bg-[#182621]'

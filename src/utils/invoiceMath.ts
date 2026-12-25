@@ -133,6 +133,26 @@ export function formatCurrency(amount: number, currency: CurrencyCode): string {
   }
 }
 
+/**
+ * Replaces the Rupee symbol with ASCII "Rs." and em/en dashes with ASCII "-"
+ * so email subjects render reliably across mobile & desktop mail notifications.
+ */
+export function sanitizeEmailSubject(raw: string): string {
+  return String(raw || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/₹\s*/g, 'Rs. ')
+    .replace(/[—–]/g, '-')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function formatCurrencyForEmailSubject(
+  amount: number,
+  currency: CurrencyCode
+): string {
+  return sanitizeEmailSubject(formatCurrency(amount, currency));
+}
+
 export function incrementInvoiceNumber(current: string): string {
   const trimmed = current.trim();
   if (!trimmed) return 'INV-001';

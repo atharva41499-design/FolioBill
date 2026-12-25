@@ -12,6 +12,7 @@ import {
   LogIn,
   Mail,
   MessageCircle,
+  MessageSquare,
   MoreHorizontal,
   RefreshCw,
   Search,
@@ -43,7 +44,8 @@ export type ReminderAttachmentChannel =
   | 'email-api-pdf'
   | 'whatsapp-api-pdf'
   | 'share-pdf'
-  | 'whatsapp-manual';
+  | 'whatsapp-manual'
+  | 'sms-manual';
 
 export type BatchDispatchChannel = 'email-auto' | 'whatsapp-api' | 'both';
 
@@ -787,9 +789,11 @@ export function SavedInvoicesPanel({
                     {tab.count}
                   </span>
                   {active && (
-                    <span
+                    <motion.span
+                      layoutId="saved-status-active-rail"
+                      transition={{ type: 'spring', stiffness: 460, damping: 35 }}
                       aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-[2px] bg-zinc-900 dark:bg-white"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-[#0F3D34] dark:bg-[#34D399]"
                     />
                   )}
                 </button>
@@ -1266,6 +1270,22 @@ export function SavedInvoicesPanel({
                                       role="menuitem"
                                       onClick={() => {
                                         setOpenMenuId(null);
+                                        void onDispatchReminderWithAttachment(
+                                          inv,
+                                          'sms-manual',
+                                          automationConfig.customFollowUpNote
+                                        );
+                                      }}
+                                      className="w-full px-3 py-2 flex items-center gap-2 text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Messages (SMS)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
                                         onUpdateStatus(inv.id, inv.status === 'sent' ? 'draft' : 'sent');
                                       }}
                                       className="w-full px-3 py-2 text-left text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
@@ -1387,24 +1407,58 @@ export function SavedInvoicesPanel({
                         </button>
                       )}
                       {inv.status !== 'paid' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void onDispatchReminderWithAttachment(
-                              inv,
-                              automationConfig.preferredEmailEngine === 'email-api' &&
-                                automationCapabilities.emailApiConfigured
-                                ? 'email-api-pdf'
-                                : 'gmail-pdf',
-                              automationConfig.customFollowUpNote
-                            )
-                          }
-                          className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[#B48232]/40 bg-[#FBF7EE] dark:bg-[#1E1C14] text-[#8E6420] dark:text-[#D8A857] cursor-pointer"
-                        >
-                          <Send className="w-3 h-3" aria-hidden="true" />
-                          Send Reminder
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void onDispatchReminderWithAttachment(
+                                inv,
+                                automationConfig.preferredEmailEngine === 'email-api' &&
+                                  automationCapabilities.emailApiConfigured
+                                  ? 'email-api-pdf'
+                                  : 'gmail-pdf',
+                                automationConfig.customFollowUpNote
+                              )
+                            }
+                            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[#B48232]/40 bg-[#FBF7EE] dark:bg-[#1E1C14] text-[#8E6420] dark:text-[#D8A857] cursor-pointer"
+                          >
+                            <Send className="w-3 h-3" aria-hidden="true" />
+                            Email
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void onDispatchReminderWithAttachment(
+                                inv,
+                                automationCapabilities.whatsappCloudConfigured
+                                  ? 'whatsapp-api-pdf'
+                                  : 'whatsapp-manual',
+                                automationConfig.customFollowUpNote
+                              )
+                            }
+                            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 cursor-pointer"
+                          >
+                            <MessageCircle className="w-3 h-3" aria-hidden="true" />
+                            WhatsApp
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void onDispatchReminderWithAttachment(
+                                inv,
+                                'sms-manual',
+                                automationConfig.customFollowUpNote
+                              )
+                            }
+                            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[#DDD9CC] dark:border-[#2B4038] bg-[#F7F5EF] dark:bg-[#182621] text-[#0F3D34] dark:text-[#E5EBE7] cursor-pointer"
+                          >
+                            <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                            Messages
+                          </button>
+                        </>
                       )}
                       {inv.status !== 'paid' && (
                         <button
@@ -1437,11 +1491,11 @@ export function SavedInvoicesPanel({
           role="dialog"
           aria-modal="true"
           aria-label={`Preview invoice ${previewInvoice.invoiceNumber}`}
-          className="fixed inset-0 z-50 bg-zinc-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-zinc-950/55 backdrop-blur-xs flex items-center justify-center p-4 backdrop-enter"
           onClick={() => setPreviewInvoice(null)}
         >
           <div
-            className="w-full max-w-4xl max-h-[92vh] bg-zinc-100 dark:bg-[#0A110F] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden flex flex-col"
+            className="w-full max-w-4xl max-h-[92vh] bg-zinc-100 dark:bg-[#0A110F] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden flex flex-col modal-enter"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-3.5 bg-white dark:bg-[#111B18] border-b border-[#DDD9CC] dark:border-[#20302A] flex flex-wrap items-center justify-between gap-3">

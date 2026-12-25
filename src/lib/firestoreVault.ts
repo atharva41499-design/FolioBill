@@ -535,6 +535,19 @@ async function saveInvoiceToFirestoreCore(
         }
       });
     } else {
+      // Clean up any orphaned line items left behind by an interrupted delete/recreate
+      // before creating the fresh parent invoice + items batch.
+      const orphanedItemsSnap = await getDocs(
+        query(itemsColRef, where('ownerId', '==', safeUid))
+      ).catch(() => null);
+      if (orphanedItemsSnap && !orphanedItemsSnap.empty) {
+        for (const orphanDoc of orphanedItemsSnap.docs) {
+          activeOperation = OperationType.DELETE;
+          activePath = orphanDoc.ref.path;
+          await deleteDoc(orphanDoc.ref).catch(() => undefined);
+        }
+      }
+
       for (const item of sanitizedItems) {
         const itemRef = doc(
           db,
@@ -651,11 +664,22 @@ async function saveInvoiceToFirestoreCore(
           }
         } else if (op.kind === 'set') {
           activeOperation = OperationType.CREATE;
-          await setDoc(op.ref, {
-            ...op.data,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await setDoc(op.ref, {
+              ...op.data,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (itemSetErr) {
+            const code = (itemSetErr as { code?: string })?.code;
+            if (code !== 'permission-denied') throw itemSetErr;
+            await deleteDoc(op.ref).catch(() => undefined);
+            await setDoc(op.ref, {
+              ...op.data,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
         } else {
           activeOperation = OperationType.DELETE;
           await deleteDoc(op.ref);
@@ -723,12 +747,6 @@ async function saveInvoiceToFirestoreCore(
       ) {
         await commitItemChunk(itemOps.slice(offset, offset + MAX_ITEM_OPS_PER_BATCH));
       }
-    }
-
-    if (
-      (usedSequentialFallback && itemOps.length > 0) ||
-      itemOps.length > MAX_ITEM_OPS_PER_BATCH
-    ) {
       activeOperation = OperationType.UPDATE;
       activePath = invoicePath;
       await updateDoc(invoiceRef, {
@@ -881,20 +899,32 @@ export async function deleteInvoiceFromFirestore(
   const itemsPath = `${path}/items`;
   const invoiceRef = doc(db, 'users', safeUid, 'invoices', safeInvoiceId);
   const itemsColRef = collection(db, 'users', safeUid, 'invoices', safeInvoiceId, 'items');
+  const paymentsColRef = collection(
+    db,
+    'users',
+    safeUid,
+    'invoices',
+    safeInvoiceId,
+    'payments'
+  );
 
   let activeOperation: OperationType = OperationType.LIST;
   let activePath = itemsPath;
 
   try {
-    const itemsSnap = await getDocs(
-      query(itemsColRef, where('ownerId', '==', safeUid))
-    );
-    const itemRefs = itemsSnap.docs.map((d) => d.ref);
+    const [itemsSnap, paymentsSnap] = await Promise.all([
+      getDocs(query(itemsColRef, where('ownerId', '==', safeUid))),
+      getDocs(query(paymentsColRef, where('ownerId', '==', safeUid))).catch(() => null),
+    ]);
+    const childRefs = [
+      ...itemsSnap.docs.map((d) => d.ref),
+      ...(paymentsSnap ? paymentsSnap.docs.map((d) => d.ref) : []),
+    ];
 
     try {
-      if (itemRefs.length <= MAX_ITEM_OPS_PER_BATCH) {
+      if (childRefs.length <= MAX_ITEM_OPS_PER_BATCH) {
         const batch = writeBatch(db);
-        itemRefs.forEach((ref) => batch.delete(ref));
+        childRefs.forEach((ref) => batch.delete(ref));
         batch.delete(invoiceRef);
         activeOperation = OperationType.DELETE;
         activePath = path;
@@ -902,9 +932,9 @@ export async function deleteInvoiceFromFirestore(
         return;
       }
 
-      for (let i = 0; i < itemRefs.length; i += MAX_ITEM_OPS_PER_BATCH) {
-        const chunk = itemRefs.slice(i, i + MAX_ITEM_OPS_PER_BATCH);
-        const isLastChunk = i + MAX_ITEM_OPS_PER_BATCH >= itemRefs.length;
+      for (let i = 0; i < childRefs.length; i += MAX_ITEM_OPS_PER_BATCH) {
+        const chunk = childRefs.slice(i, i + MAX_ITEM_OPS_PER_BATCH);
+        const isLastChunk = i + MAX_ITEM_OPS_PER_BATCH >= childRefs.length;
         const batch = writeBatch(db);
         chunk.forEach((ref) => batch.delete(ref));
         if (isLastChunk) {
@@ -920,7 +950,7 @@ export async function deleteInvoiceFromFirestore(
       if (!isBatchCompatibilityError(batchDeleteErr)) {
         throw batchDeleteErr;
       }
-      for (const ref of itemRefs) {
+      for (const ref of childRefs) {
         activeOperation = OperationType.DELETE;
         activePath = ref.path;
         await deleteDoc(ref);

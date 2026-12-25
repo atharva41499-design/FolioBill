@@ -5,7 +5,12 @@ import type {
   InvoiceData,
   InvoiceTotals,
 } from '../types/invoice';
-import { calculateInvoiceTotalsFor, formatCurrency } from './invoiceMath';
+import {
+  calculateInvoiceTotalsFor,
+  formatCurrency,
+  formatCurrencyForEmailSubject,
+  sanitizeEmailSubject,
+} from './invoiceMath';
 import { sanitizePaymentLinkUrl } from './payments';
 
 const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
@@ -194,6 +199,10 @@ export function buildEmailDispatchPayload(
   const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
   const payableAmount = hasTds ? totals.netPayable : totals.total;
   const formattedTotal = formatCurrency(payableAmount, invoice.currency);
+  const formattedSubjectTotal = formatCurrencyForEmailSubject(
+    payableAmount,
+    invoice.currency
+  );
   const tdsClause = hasTds
     ? ` (net payable after ${invoice.tdsRate}% TDS on ${formatCurrency(
         totals.total,
@@ -206,7 +215,9 @@ export function buildEmailDispatchPayload(
     : '';
   const duePart = invoice.dueDate ? ` (due ${invoice.dueDate})` : '';
 
-  const subject = `Invoice ${invoiceTag} from ${senderLabel} — ${formattedTotal}`;
+  const subject = sanitizeEmailSubject(
+    `Invoice ${invoiceTag} from ${senderLabel} - ${formattedSubjectTotal}`
+  );
 
   const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
   const bodyLines = [
@@ -272,7 +283,7 @@ export function buildWhatsAppDispatchPayload(
 
   const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
   const payClause = safePayLink ? ` Pay online: ${safePayLink}` : '';
-  const message = `Hi ${clientLabel}, sharing Invoice ${invoiceTag}${projectSuffix} from ${senderLabel} for ${formattedTotal}${tdsClause}.${dueSuffix}${payClause} Let me know once processed — thank you!`;
+  const message = `Hi ${clientLabel}, sharing Invoice ${invoiceTag}${projectSuffix} from ${senderLabel} for ${formattedTotal}${tdsClause}.${dueSuffix}${payClause} Let me know once processed - thank you!`;
   const cleanDigits = phoneDigits.replace(/\D/g, '');
   const whatsappHref = cleanDigits
     ? `https://wa.me/${cleanDigits}?text=${encodeURIComponent(message)}`
@@ -285,12 +296,73 @@ export function buildWhatsAppDispatchPayload(
   };
 }
 
+export interface SmsDispatchPayload {
+  phoneDigits: string;
+  message: string;
+  smsHref: string;
+}
+
+/**
+ * Builds an SMS/Messages deep link that works across Android Messages and iOS Messages.
+ */
+export function buildSmsHref(
+  phoneDigits: string,
+  message: string,
+  platform?: 'ios' | 'standard'
+): string {
+  const cleanDigits = phoneDigits.replace(/\D/g, '');
+  const encoded = encodeURIComponent(message);
+  const isIos =
+    platform === 'ios' ||
+    (platform !== 'standard' &&
+      typeof navigator !== 'undefined' &&
+      /iPad|iPhone|iPod/i.test(navigator.userAgent));
+
+  if (!cleanDigits) {
+    return isIos ? `sms:&body=${encoded}` : `sms:?body=${encoded}`;
+  }
+  const delimiter = isIos ? '&' : '?';
+  return `sms:+${cleanDigits}${delimiter}body=${encoded}`;
+}
+
+/**
+ * Concise SMS / iMessage text meant for native Messages app dispatch.
+ */
+export function buildSmsDispatchPayload(
+  invoice: InvoiceData,
+  totals: InvoiceTotals,
+  phoneDigits: string
+): SmsDispatchPayload {
+  const senderLabel =
+    invoice.sender.businessName.trim() || invoice.bank.accountHolder.trim() || 'Our Studio';
+  const clientLabel =
+    invoice.client.name.trim() || invoice.client.company.trim() || 'there';
+  const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
+  const payableAmount = hasTds ? totals.netPayable : totals.total;
+  const formattedTotal = formatCurrencyForEmailSubject(payableAmount, invoice.currency);
+  const invoiceTag = invoice.invoiceNumber.trim() || 'Invoice';
+  const dueSuffix = invoice.dueDate ? ` (due ${invoice.dueDate})` : '';
+  const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
+  const payClause = safePayLink ? ` Pay: ${safePayLink}` : '';
+  const message = `Hi ${clientLabel}, Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueSuffix}.${payClause} Sending PDF now.`;
+  const cleanDigits = phoneDigits.replace(/\D/g, '');
+  const smsHref = buildSmsHref(cleanDigits, message);
+
+  return {
+    phoneDigits: cleanDigits,
+    message,
+    smsHref,
+  };
+}
+
 export interface OpenInvoiceReminderPayloads {
   emailHref: string;
   gmailHref: string;
   whatsappHref: string;
+  smsHref: string;
   subject: string;
   reminderText: string;
+  smsMessage: string;
   recipientEmail: string | null;
   recipientPhone: DetectedPhone | null;
 }
@@ -307,8 +379,10 @@ export function buildOpenInvoiceReminderPayloads(
   const clientLabel =
     invoice.client.name.trim() || invoice.client.company.trim() || 'there';
   const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
-  const formattedTotal = formatCurrency(
-    hasTds ? totals.netPayable : totals.total,
+  const payableAmount = hasTds ? totals.netPayable : totals.total;
+  const formattedTotal = formatCurrency(payableAmount, invoice.currency);
+  const formattedSubjectTotal = formatCurrencyForEmailSubject(
+    payableAmount,
     invoice.currency
   );
   const invoiceTag = invoice.invoiceNumber.trim() || 'Invoice';
@@ -317,7 +391,9 @@ export function buildOpenInvoiceReminderPayloads(
 
   const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
   const paySection = safePayLink ? `\n\nPay online: ${safePayLink}` : '';
-  const subject = `Friendly Reminder: Invoice ${invoiceTag} — ${formattedTotal}`;
+  const subject = sanitizeEmailSubject(
+    `Friendly Reminder: Invoice ${invoiceTag} - ${formattedSubjectTotal}`
+  );
   const reminderText = `Hi ${clientLabel},\n\nFollowing up on open Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueText}.${noteSection}${paySection}\n\nPlease let us know if you need the PDF re-sent or have any questions.\n\nThank you,\n${senderLabel}`;
 
   const to = contacts.primaryEmail || '';
@@ -336,12 +412,19 @@ export function buildOpenInvoiceReminderPayloads(
     ? `https://wa.me/${digits}?text=${encodeURIComponent(waMessage)}`
     : `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
 
+  const smsMessage = `Hi ${clientLabel}, quick reminder on Invoice ${invoiceTag} for ${formattedSubjectTotal}${dueText} from ${senderLabel}.${
+    customNote.trim() ? ` ${customNote.trim()}` : ''
+  }${safePayLink ? ` Pay: ${safePayLink}` : ''}`;
+  const smsHref = buildSmsHref(digits, smsMessage);
+
   return {
     emailHref,
     gmailHref,
     whatsappHref,
+    smsHref,
     subject,
     reminderText,
+    smsMessage,
     recipientEmail: contacts.primaryEmail,
     recipientPhone: contacts.primaryPhone,
   };

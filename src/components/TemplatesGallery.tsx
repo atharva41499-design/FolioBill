@@ -14,7 +14,7 @@ import type {
 } from '../types/invoice';
 import { CURATED_SWATCHES, getContrastingTextHex } from '../utils/colorPalette';
 import { hasAnyBankDetails } from '../utils/invoiceMath';
-import { InvoicePreview } from './InvoicePreview';
+import { ScaledInvoiceSheet } from './ScaledInvoiceSheet';
 
 interface TemplatesGalleryProps {
   invoice: InvoiceData;
@@ -120,7 +120,7 @@ export function TemplatesGallery({
                   title={swatch.label}
                   aria-label={`Apply ${swatch.label} accent color`}
                   onClick={() => onSelectAccent(swatch.accentId, swatch.hex)}
-                  className={`w-5.5 h-5.5 rounded-full flex items-center justify-center transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 dark:focus-visible:ring-zinc-100 focus-visible:ring-offset-1 ${
+                  className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 dark:focus-visible:ring-zinc-100 focus-visible:ring-offset-1 ${
                     isSelected ? 'scale-110 ring-2 ring-[#0F3D34] dark:ring-[#34D399] ring-offset-2 ring-offset-[#F3F0E8] dark:ring-offset-[#0A110F]' : 'hover:scale-110'
                   }`}
                   style={{ backgroundColor: swatch.hex }}
@@ -330,9 +330,11 @@ export function TemplatesGallery({
                   }
                   className="relative h-[300px] overflow-hidden bg-[#EBE7DC]/70 dark:bg-[#0A110F]/80 border-b border-[#DDD9CC] dark:border-[#20302A] cursor-pointer group"
                 >
-                  <div className="w-[794px] origin-top-left scale-[0.42] sm:scale-[0.46] md:scale-[0.43] xl:scale-[0.47] translate-x-3 translate-y-3 pointer-events-none select-none">
-                    <InvoicePreview invoice={thumbInvoice} forExport={true} />
-                  </div>
+                  <ScaledInvoiceSheet
+                    invoice={thumbInvoice}
+                    insetPx={10}
+                    className="h-full"
+                  />
                   <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#EBE7DC]/95 via-[#EBE7DC]/40 to-transparent dark:from-[#0A110F]/95 dark:via-[#0A110F]/40 pointer-events-none" />
                 </div>
 

@@ -2,9 +2,10 @@ import {
   AlertTriangle,
   BookmarkPlus,
   Check,
-  ChevronDown,
   CreditCard,
   ExternalLink,
+  Eye,
+  FileEdit,
   MailCheck,
   Printer,
   RefreshCw,
@@ -14,7 +15,6 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClientsDirectory } from './components/ClientsDirectory';
-import { DropdownMenu } from './components/DropdownMenu';
 import { FollowUpsHub } from './components/FollowUpsHub';
 import { GuidedInvoiceWizard } from './components/GuidedInvoiceWizard';
 import { IntegrationsModal } from './components/IntegrationsModal';
@@ -39,6 +39,7 @@ import {
   EMPTY_SENDER_PROFILE,
   TEMPLATE_OPTIONS,
   createBlankInvoice,
+  createGigJobSampleInvoice,
   createInfluencerSampleInvoice,
   createSmallBusinessSampleInvoice,
 } from './data/presets';
@@ -98,13 +99,11 @@ import type {
   SenderProfile,
   SheetDensity,
   SurfaceTone,
-  TaxMode,
   TemplateId,
   ThemeMode,
   WizardStep,
   WorkspaceView,
 } from './types/invoice';
-import { CURATED_SWATCHES } from './utils/colorPalette';
 import {
   DEFAULT_AUTOMATION_CONFIG,
   blobToBase64,
@@ -124,6 +123,7 @@ import {
 } from './utils/deviceFiles';
 import {
   calculateInvoiceTotalsFor,
+  formatCurrency,
   hasAnyBankDetails,
   incrementInvoiceNumber,
 } from './utils/invoiceMath';
@@ -139,6 +139,7 @@ import {
 import {
   clearScopedDraft,
   hasSeenWelcome,
+  isInvoiceDirtyComparedToSaved,
   isSampleInvoiceId,
   loadDeviceSavedInvoicesForUser,
   loadGuestBankDetails,
@@ -178,6 +179,7 @@ interface WorkspaceConfirmState {
   detailItems?: string[];
   confirmLabel: string;
   secondaryLabel?: string;
+  cancelLabel?: string;
   onConfirm: () => Promise<void>;
   onSecondary?: () => Promise<void>;
 }
@@ -323,6 +325,12 @@ export default function App() {
     string | null
   >(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [mobileBuilderPane, setMobileBuilderPane] = useState<'editor' | 'preview'>(
+    'editor'
+  );
+  const [draftBaseline, setDraftBaseline] = useState<InvoiceData | null>(null);
+  const [recoveredDraftPrompt, setRecoveredDraftPrompt] =
+    useState<InvoiceData | null>(null);
 
   const exportSheetRef = useRef<HTMLDivElement | null>(null);
   const secondaryExportSheetRef = useRef<HTMLDivElement | null>(null);
@@ -412,10 +420,35 @@ export default function App() {
     }
   }, [authError, clearAuthError, hasEnteredWorkspace, signInModalOpen, showToast]);
 
+  const isInvoiceDirty = useMemo(
+    () => isInvoiceDirtyComparedToSaved(invoice, savedInvoices, draftBaseline),
+    [draftBaseline, invoice, savedInvoices]
+  );
+
   useEffect(() => {
     if (!authReady || !scopeHydrated) return;
-    saveScopedDraft(activeScope, invoice);
-  }, [invoice, authReady, scopeHydrated, activeScope]);
+    if (isInvoiceDirty) {
+      saveScopedDraft(activeScope, invoice);
+    } else {
+      clearScopedDraft(activeScope);
+    }
+  }, [invoice, authReady, scopeHydrated, activeScope, isInvoiceDirty]);
+
+  useEffect(() => {
+    if (recoveredDraftPrompt && !isInvoiceDirty) {
+      setRecoveredDraftPrompt(null);
+    }
+  }, [isInvoiceDirty, recoveredDraftPrompt]);
+
+  useEffect(() => {
+    if (view !== 'builder' || !isInvoiceDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [view, isInvoiceDirty]);
 
   // Synchronize workspace state strictly to the signed-in UID (device cache + Firestore when verified)
   // or an isolated Guest device scope—never discarding device saves if cloud sync fails.
@@ -447,13 +480,23 @@ export default function App() {
       setDispatchLogs(loadScopedDispatchLogs({ kind: 'guest' }));
       setScheduledServerJobs([]);
       const defaultProfile = guestProfiles.find((p) => p.isDefault);
-      setInvoice(
-        guestDraft ||
-          createBlankInvoice(
-            defaultProfile?.bank || guestBank,
-            defaultProfile?.sender || guestSender
-          )
-      );
+      if (guestDraft) {
+        setInvoice(guestDraft);
+        setDraftBaseline(null);
+        setRecoveredDraftPrompt(
+          isInvoiceDirtyComparedToSaved(guestDraft, guestSaved, null)
+            ? guestDraft
+            : null
+        );
+      } else {
+        const blank = createBlankInvoice(
+          defaultProfile?.bank || guestBank,
+          defaultProfile?.sender || guestSender
+        );
+        setInvoice(blank);
+        setDraftBaseline(blank);
+        setRecoveredDraftPrompt(null);
+      }
       setScopeHydrated(true);
       return;
     }
@@ -482,7 +525,20 @@ export default function App() {
       setSavedInvoices(mergedLocal);
       setDefaultCountryCode(loadGuestCountryCode());
       setTheme(loadGuestThemeMode());
-      setInvoice(userDraft || createBlankInvoice(fallbackBank, fallbackSender));
+      if (userDraft) {
+        setInvoice(userDraft);
+        setDraftBaseline(null);
+        setRecoveredDraftPrompt(
+          isInvoiceDirtyComparedToSaved(userDraft, mergedLocal, null)
+            ? userDraft
+            : null
+        );
+      } else {
+        const blank = createBlankInvoice(fallbackBank, fallbackSender);
+        setInvoice(blank);
+        setDraftBaseline(blank);
+        setRecoveredDraftPrompt(null);
+      }
       markWelcomeSeen();
       setIsReturningVisitor(true);
       setHasEnteredWorkspace(true);
@@ -578,13 +634,23 @@ export default function App() {
             userDraft.bank.accountHolder.trim();
           const hasDraftSender =
             userDraft.sender.businessName.trim() || userDraft.sender.logoDataUrl;
-          setInvoice({
+          const hydrated = {
             ...userDraft,
             bank: hasDraftBank ? userDraft.bank : nextBank,
             sender: hasDraftSender ? userDraft.sender : nextSender,
-          });
+          };
+          setInvoice(hydrated);
+          setDraftBaseline(null);
+          setRecoveredDraftPrompt(
+            isInvoiceDirtyComparedToSaved(hydrated, initialDeviceCached, null)
+              ? hydrated
+              : null
+          );
         } else {
-          setInvoice(createBlankInvoice(nextBank, nextSender));
+          const blank = createBlankInvoice(nextBank, nextSender);
+          setInvoice(blank);
+          setDraftBaseline(blank);
+          setRecoveredDraftPrompt(null);
         }
         setScopeHydrated(true);
       } catch (err) {
@@ -966,8 +1032,117 @@ export default function App() {
     showToast('Removed saved profile from vault.');
   };
 
+  const saveCurrentInvoiceAsDraft = useCallback(async (): Promise<InvoiceData> => {
+    const nowIso = new Date().toISOString();
+    const stamped: InvoiceData = {
+      ...invoice,
+      id: isSampleInvoiceId(invoice.id)
+        ? `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        : invoice.id,
+      status:
+        invoice.status === 'paid' || invoice.status === 'sent'
+          ? invoice.status
+          : 'draft',
+      updatedAt: nowIso,
+    };
+    setInvoice(stamped);
+    setDraftBaseline(stamped);
+    setRecoveredDraftPrompt(null);
+    clearScopedDraft(activeScope);
+    const outcome = await persistInvoiceRecord(stamped);
+    if (outcome === 'synced') {
+      showToast(`Saved ${stamped.invoiceNumber || 'draft'} to Saved Invoices.`);
+    } else if (outcome === 'device-only') {
+      showToast(
+        user && user.emailVerified
+          ? `Saved ${stamped.invoiceNumber || 'draft'} on this device (cloud sync pending).`
+          : `Saved ${stamped.invoiceNumber || 'draft'} as a draft on this device.`
+      );
+    }
+    return stamped;
+  }, [activeScope, invoice, persistInvoiceRecord, showToast, user]);
+
+  const discardCurrentDraftChanges = useCallback(() => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
+    const savedMatch = savedInvoices.find((item) => item.id === invoice.id);
+    if (savedMatch) {
+      setInvoice(savedMatch);
+      setDraftBaseline(savedMatch);
+    } else {
+      const defaultProfile = savedPayoutProfiles.find((p) => p.isDefault);
+      const clean = createBlankInvoice(
+        defaultProfile?.bank || savedBank,
+        defaultProfile?.sender || savedSender
+      );
+      setInvoice(clean);
+      setDraftBaseline(clean);
+    }
+  }, [
+    activeScope,
+    invoice.id,
+    savedBank,
+    savedInvoices,
+    savedPayoutProfiles,
+    savedSender,
+  ]);
+
+  const runWithDraftGuard = useCallback(
+    (nextAction: () => void | Promise<void>) => {
+      if (view !== 'builder' || !isInvoiceDirty) {
+        void nextAction();
+        return;
+      }
+      const totals = calculateInvoiceTotalsFor(invoice);
+      const payable =
+        invoice.tdsEnabled && totals.tdsAmount > 0
+          ? totals.netPayable
+          : totals.total;
+      const clientLabel =
+        invoice.client.company.trim() ||
+        invoice.client.name.trim() ||
+        'Client not added yet';
+      setConfirmState({
+        title: 'Save changes as a draft?',
+        description:
+          'You started editing this invoice without saving it to Saved Invoices yet. Save it as a draft so you can pick up later, or discard the unsaved changes.',
+        detailItems: [
+          `Invoice: ${invoice.invoiceNumber || 'Draft'}`,
+          `Client: ${clientLabel}`,
+          `Total: ${formatCurrency(payable, invoice.currency)}`,
+        ],
+        confirmLabel: 'Save as Draft',
+        secondaryLabel: 'Discard Changes',
+        cancelLabel: 'Keep Editing',
+        onConfirm: async () => {
+          setIsWorkspaceBusy(true);
+          try {
+            await saveCurrentInvoiceAsDraft();
+            setConfirmState(null);
+            await nextAction();
+          } finally {
+            setIsWorkspaceBusy(false);
+          }
+        },
+        onSecondary: async () => {
+          discardCurrentDraftChanges();
+          setConfirmState(null);
+          await nextAction();
+        },
+      });
+    },
+    [
+      discardCurrentDraftChanges,
+      invoice,
+      isInvoiceDirty,
+      saveCurrentInvoiceAsDraft,
+      view,
+    ]
+  );
+
   const handleCreateBlank = () => {
     clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const nextNumber = incrementInvoiceNumber(invoice.invoiceNumber);
     const defaultProfile = savedPayoutProfiles.find((p) => p.isDefault);
     const effectiveBank = defaultProfile ? defaultProfile.bank : savedBank;
@@ -985,6 +1160,8 @@ export default function App() {
       invoice.surfaceTone
     );
     setInvoice(blank);
+    setDraftBaseline(blank);
+    setMobileBuilderPane('editor');
     setView('builder');
     setStep(1);
     showToast(
@@ -995,28 +1172,53 @@ export default function App() {
   };
 
   const handleLoadCreatorSample = () => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const effectiveSender = savedSender.logoDataUrl
       ? savedSender
       : { ...savedSender, logoDataUrl: invoice.sender.logoDataUrl };
     const sample = createInfluencerSampleInvoice(savedBank, effectiveSender);
     setInvoice(sample);
+    setDraftBaseline(sample);
+    setMobileBuilderPane('editor');
     setView('builder');
     setStep(4);
     showToast('Loaded Creator sample — customize any step or export.');
   };
 
   const handleLoadBusinessSample = () => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const effectiveSender = savedSender.logoDataUrl
       ? savedSender
       : { ...savedSender, logoDataUrl: invoice.sender.logoDataUrl };
     const sample = createSmallBusinessSampleInvoice(savedBank, effectiveSender);
     setInvoice(sample);
+    setDraftBaseline(sample);
+    setMobileBuilderPane('editor');
     setView('builder');
     setStep(4);
     showToast('Loaded Small Business sample — customize any step or export.');
   };
 
+  const handleLoadGigSample = () => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
+    const effectiveSender = savedSender.logoDataUrl
+      ? savedSender
+      : { ...savedSender, logoDataUrl: invoice.sender.logoDataUrl };
+    const sample = createGigJobSampleInvoice(savedBank, effectiveSender);
+    setInvoice(sample);
+    setDraftBaseline(sample);
+    setMobileBuilderPane('editor');
+    setView('builder');
+    setStep(3);
+    showToast('Loaded Gig / Service Job sample — edit your work, amount, or UPI.');
+  };
+
   const handleSaveToHistory = () => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const stamped: InvoiceData = {
       ...invoice,
       id: isSampleInvoiceId(invoice.id)
@@ -1025,6 +1227,7 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     setInvoice(stamped);
+    setDraftBaseline(stamped);
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 2200);
     void persistInvoiceRecord(stamped).then((outcome) => {
@@ -1041,6 +1244,8 @@ export default function App() {
   };
 
   const handleSaveAsNewCopy = () => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const freshId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const copy: InvoiceData = {
       ...invoice,
@@ -1050,6 +1255,7 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     setInvoice(copy);
+    setDraftBaseline(copy);
     writeErrorActiveRef.current = false;
     setSyncWarning(null);
     setJustSaved(true);
@@ -1064,13 +1270,19 @@ export default function App() {
   };
 
   const handleLoadSavedInvoice = (record: InvoiceData) => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     setInvoice(record);
+    setDraftBaseline(record);
+    setMobileBuilderPane('editor');
     setView('builder');
     setStep(4);
     showToast(`Opened ${record.invoiceNumber || 'invoice'}.`);
   };
 
   const handleDuplicateSaved = (record: InvoiceData) => {
+    clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const copy: InvoiceData = {
       ...record,
       id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1082,6 +1294,8 @@ export default function App() {
     };
     void persistInvoiceRecord(copy);
     setInvoice(copy);
+    setDraftBaseline(copy);
+    setMobileBuilderPane('editor');
     setView('builder');
     setStep(3);
     showToast(`Duplicated as ${copy.invoiceNumber}.`);
@@ -1205,6 +1419,7 @@ export default function App() {
     currency: CurrencyCode
   ) => {
     clearScopedDraft(activeScope);
+    setRecoveredDraftPrompt(null);
     const nextNumber = incrementInvoiceNumber(invoice.invoiceNumber);
     const effectiveSender = savedSender.logoDataUrl
       ? savedSender
@@ -1218,11 +1433,14 @@ export default function App() {
       invoice.customAccentHex,
       invoice.surfaceTone
     );
-    setInvoice({
+    const nextInv = {
       ...blank,
       client: { ...client },
       currency,
-    });
+    };
+    setInvoice(nextInv);
+    setDraftBaseline(nextInv);
+    setMobileBuilderPane('editor');
     setView('builder');
     setStep(3);
     showToast(`Prefilled new invoice for ${client.company || client.name}.`);
@@ -1278,9 +1496,12 @@ export default function App() {
         updatedAt: nowIso,
       };
       setInvoice(stamped);
+      setDraftBaseline(stamped);
+      setRecoveredDraftPrompt(null);
+      clearScopedDraft(activeScope);
       await persistInvoiceRecord(stamped);
     },
-    [invoice, persistInvoiceRecord]
+    [activeScope, invoice, persistInvoiceRecord]
   );
 
   const prepareExportElement = useCallback(
@@ -1423,16 +1644,6 @@ export default function App() {
     }
     return keys.size;
   }, [savedInvoices]);
-
-  const templatesByCategory = useMemo(() => {
-    const groups = new Map<string, typeof TEMPLATE_OPTIONS>();
-    for (const tpl of TEMPLATE_OPTIONS) {
-      const list = groups.get(tpl.category) || [];
-      list.push(tpl);
-      groups.set(tpl.category, list);
-    }
-    return Array.from(groups.entries());
-  }, []);
 
   const handleSaveBasicMessagingSetup = useCallback(
     (payload: {
@@ -2425,6 +2636,13 @@ export default function App() {
         if (targetInvoice.id === invoice.id) {
           await autoSaveExportedInvoice(true);
         }
+        await recordDispatchOutcome({
+          targetInvoice,
+          channel: 'share',
+          recipient: params.channelLabel,
+          triggerKey: 'manual-single',
+          status: 'sent',
+        });
         showToast(`Attached & shared ${captured.filename} via ${params.channelLabel}!`);
         return;
       }
@@ -2442,12 +2660,22 @@ export default function App() {
       if (targetInvoice.id === invoice.id) {
         await autoSaveExportedInvoice(true);
       }
+      await recordDispatchOutcome({
+        targetInvoice,
+        channel: 'share',
+        recipient: params.channelLabel,
+        triggerKey: 'manual-single',
+        status: 'sent',
+      });
       showToast(
         params.format === 'png'
-          ? `Copied & downloaded ${captured.filename} — paste or attach it in ${params.channelLabel}.`
-          : `Downloaded ${captured.filename} — attach it in ${params.channelLabel} before sending.`
+          ? `Copied & downloaded ${captured.filename} - paste or attach it in ${params.channelLabel}.`
+          : `Downloaded ${captured.filename} - attach it in ${params.channelLabel} before sending.`
       );
-      if (params.fallbackHref.startsWith('mailto:')) {
+      if (
+        params.fallbackHref.startsWith('mailto:') ||
+        params.fallbackHref.startsWith('sms:')
+      ) {
         window.location.href = params.fallbackHref;
       } else {
         window.open(params.fallbackHref, '_blank', 'noopener,noreferrer');
@@ -2506,6 +2734,19 @@ export default function App() {
         {
           toDigits: resolved.recipientPhone?.e164Digits || '',
           caption: resolved.whatsappBody,
+        },
+        targetInv
+      );
+      return;
+    }
+    if (channel === 'sms-manual') {
+      await handleShareAttachmentToChannel(
+        {
+          title: resolved.subject,
+          text: resolved.smsBody,
+          fallbackHref: resolved.smsHref,
+          channelLabel: 'Messages',
+          format: 'pdf',
         },
         targetInv
       );
@@ -2989,7 +3230,10 @@ export default function App() {
     setSavedInvoices([]);
     unsyncedIdsRef.current = [];
     setUnsyncedIds([]);
-    setInvoice(createBlankInvoice());
+    const blank = createBlankInvoice();
+    setInvoice(blank);
+    setDraftBaseline(blank);
+    setRecoveredDraftPrompt(null);
     setView('overview');
     setStep(1);
     setIsReturningVisitor(true);
@@ -3030,22 +3274,18 @@ export default function App() {
     );
   }
 
-  const activeSwatchHex =
-    invoice.accentColor === 'custom' && invoice.customAccentHex
-      ? invoice.customAccentHex
-      : CURATED_SWATCHES.find((s) => s.accentId === invoice.accentColor)?.hex || '#0F3D34';
-
-  const activeSwatchLabel =
-    invoice.accentColor === 'custom'
-      ? invoice.customAccentHex || 'Custom'
-      : CURATED_SWATCHES.find((s) => s.accentId === invoice.accentColor)?.label || 'Brand Color';
-
   const messagingConnected = Boolean(
     savedSender.email.trim() ||
       savedSender.phone.trim() ||
       automationCapabilities.emailApiConfigured ||
       automationCapabilities.whatsappCloudConfigured
   );
+
+  const builderTotals = calculateInvoiceTotalsFor(invoice);
+  const builderPayable =
+    invoice.tdsEnabled && builderTotals.tdsAmount > 0
+      ? builderTotals.netPayable
+      : builderTotals.total;
 
   return (
     <div className="min-h-screen bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1]">
@@ -3061,10 +3301,14 @@ export default function App() {
         justSaved={justSaved}
         isSigningIn={isSigningIn}
         messagingConnected={messagingConnected}
-        onSelectView={setView}
-        onCreateBlank={handleCreateBlank}
-        onLoadCreatorSample={handleLoadCreatorSample}
-        onLoadBusinessSample={handleLoadBusinessSample}
+        onSelectView={(nextView) => {
+          if (nextView === view) return;
+          runWithDraftGuard(() => setView(nextView));
+        }}
+        onCreateBlank={() => runWithDraftGuard(handleCreateBlank)}
+        onLoadGigSample={() => runWithDraftGuard(handleLoadGigSample)}
+        onLoadCreatorSample={() => runWithDraftGuard(handleLoadCreatorSample)}
+        onLoadBusinessSample={() => runWithDraftGuard(handleLoadBusinessSample)}
         onSaveInvoice={handleSaveToHistory}
         onDownloadPdf={() => void handleSavePdfToDevice(invoice)}
         onPrintPdf={handlePrintPdf}
@@ -3073,7 +3317,7 @@ export default function App() {
         onOpenMessagingSetup={() => setIntegrationsModalOpen(true)}
         onToggleTheme={handleToggleTheme}
         onOpenSignIn={handleOpenSignInModal}
-        onSignOut={() => void handleSignOutToWelcome()}
+        onSignOut={() => runWithDraftGuard(handleSignOutToWelcome)}
       >
         {user && !user.emailVerified && (
           <div
@@ -3249,10 +3493,64 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setView('followups')}
+                onClick={() => runWithDraftGuard(() => setView('followups'))}
                 className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
               >
                 Review Queue
+              </button>
+            </div>
+          </div>
+        )}
+
+        {recoveredDraftPrompt && isInvoiceDirty && (
+          <div
+            role="region"
+            aria-label="Recovered unsaved draft"
+            className="no-print mb-5 px-4 py-3 rounded-lg border border-[#0F3D34]/25 dark:border-[#34D399]/30 bg-white dark:bg-[#111B18] text-[#141917] dark:text-[#F2F4F1] flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <FileEdit className="w-4 h-4 shrink-0 text-[#0F3D34] dark:text-[#34D399]" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
+                  Recovered an unsaved draft ({invoice.invoiceNumber || 'Draft'})
+                </p>
+                <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] truncate">
+                  {invoice.client.company || invoice.client.name
+                    ? `For ${invoice.client.company || invoice.client.name} — auto-saved from your last session.`
+                    : 'Your in-progress invoice was auto-saved from your last session.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {view !== 'builder' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setView('builder');
+                    setMobileBuilderPane('editor');
+                    setRecoveredDraftPrompt(null);
+                  }}
+                  className="min-h-[30px] px-3 py-1 font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] cursor-pointer"
+                >
+                  Resume Editing
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void saveCurrentInvoiceAsDraft()}
+                className="min-h-[30px] px-3 py-1 font-semibold rounded-md border border-[#0F3D34]/25 dark:border-[#34D399]/35 bg-[#E5ECE8]/70 dark:bg-[#182621] text-[#0F3D34] dark:text-[#34D399] hover:bg-[#DCE6E1] dark:hover:bg-[#20302A] cursor-pointer"
+              >
+                Save to Drafts
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  discardCurrentDraftChanges();
+                  showToast('Discarded unsaved draft.');
+                }}
+                className="min-h-[30px] px-2.5 py-1 font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#5C6761] dark:text-[#9CA9A3] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] cursor-pointer"
+              >
+                Discard
               </button>
             </div>
           </div>
@@ -3275,133 +3573,10 @@ export default function App() {
           )}
 
           {view === 'builder' && (
-            <div className="space-y-5">
-              {/* Studio Options Toolbar with Real Dropdowns */}
-              <div className="no-print bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="space-y-4 sm:space-y-5 min-w-0">
+              {/* Studio Options Toolbar — Focused Sheet Tuning & Actions */}
+              <div className="no-print bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-3 sm:px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Grouped Template Dropdown */}
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor="studio-template-select" className="text-[11px] font-medium text-[#5C6761] dark:text-[#9CA9A3] hidden sm:inline">
-                      Layout
-                    </label>
-                    <select
-                      id="studio-template-select"
-                      value={invoice.templateId}
-                      onChange={(e) => {
-                        const tpl = e.target.value as TemplateId;
-                        setInvoice((prev) => ({
-                          ...prev,
-                          templateId: tpl,
-                          surfaceTone:
-                            isDarkNativeTemplate(tpl) || tpl === 'acid-zine'
-                              ? 'dark'
-                              : isDarkNativeTemplate(prev.templateId) ||
-                                prev.templateId === 'acid-zine'
-                              ? 'light'
-                              : prev.surfaceTone,
-                          updatedAt: new Date().toISOString(),
-                        }));
-                      }}
-                      className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
-                    >
-                      {templatesByCategory.map(([category, items]) => (
-                        <optgroup key={category} label={category}>
-                          {items.map((tpl) => (
-                            <option key={tpl.id} value={tpl.id}>
-                              {tpl.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Color Swatch Dropdown */}
-                  <DropdownMenu
-                    ariaLabel="Select invoice accent color"
-                    align="left"
-                    widthClass="w-52"
-                    triggerClassName="min-h-[34px] inline-flex items-center gap-2 px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] cursor-pointer whitespace-nowrap"
-                    trigger={
-                      <>
-                        <span
-                          className="w-3 h-3 rounded-full border border-black/15 shrink-0"
-                          style={{ backgroundColor: activeSwatchHex }}
-                          aria-hidden="true"
-                        />
-                        <span className="max-w-[96px] truncate hidden md:inline">{activeSwatchLabel}</span>
-                        <ChevronDown className="w-3 h-3 opacity-60" aria-hidden="true" />
-                      </>
-                    }
-                    options={CURATED_SWATCHES.map((swatch) => ({
-                      id: `${swatch.accentId}-${swatch.hex}`,
-                      label: swatch.label,
-                      active:
-                        swatch.accentId === 'custom'
-                          ? invoice.accentColor === 'custom' &&
-                            (invoice.customAccentHex || '').toUpperCase() === swatch.hex.toUpperCase()
-                          : invoice.accentColor === swatch.accentId,
-                      icon: (
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0 block"
-                          style={{ backgroundColor: swatch.hex }}
-                        />
-                      ),
-                      onSelect: () =>
-                        setInvoice((prev) => ({
-                          ...prev,
-                          accentColor: swatch.accentId,
-                          customAccentHex: swatch.hex,
-                          updatedAt: new Date().toISOString(),
-                        })),
-                    }))}
-                  />
-
-                  {/* Currency Dropdown */}
-                  <label htmlFor="studio-currency-select" className="sr-only">
-                    Currency
-                  </label>
-                  <select
-                    id="studio-currency-select"
-                    value={invoice.currency}
-                    onChange={(e) =>
-                      setInvoice((prev) => ({
-                        ...prev,
-                        currency: e.target.value as CurrencyCode,
-                        updatedAt: new Date().toISOString(),
-                      }))
-                    }
-                    className="min-h-[34px] px-2.5 py-1 text-xs font-mono font-semibold bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
-                  >
-                    {(['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD'] as CurrencyCode[]).map(
-                      (cur) => (
-                        <option key={cur} value={cur}>
-                          {cur}
-                        </option>
-                      )
-                    )}
-                  </select>
-
-                  {/* Tax Mode Dropdown */}
-                  <label htmlFor="studio-tax-select" className="sr-only">
-                    Tax mode
-                  </label>
-                  <select
-                    id="studio-tax-select"
-                    value={invoice.taxMode}
-                    onChange={(e) =>
-                      setInvoice((prev) => ({
-                        ...prev,
-                        taxMode: e.target.value as TaxMode,
-                        updatedAt: new Date().toISOString(),
-                      }))
-                    }
-                    className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
-                  >
-                    <option value="simple">Simple Tax</option>
-                    <option value="gst">India GST</option>
-                  </select>
-
                   {/* Font Style Dropdown */}
                   <label htmlFor="studio-font-select" className="sr-only">
                     Font style
@@ -3416,7 +3591,7 @@ export default function App() {
                         updatedAt: new Date().toISOString(),
                       }))
                     }
-                    className="min-h-[34px] px-2 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
                   >
                     <option value="sans">Sans</option>
                     <option value="serif">Serif</option>
@@ -3437,7 +3612,7 @@ export default function App() {
                         updatedAt: new Date().toISOString(),
                       }))
                     }
-                    className="min-h-[34px] px-2 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#F8F6F0] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] rounded-md text-[#0F3D34] dark:text-[#F2F4F1]"
                   >
                     <option value="airy">Airy</option>
                     <option value="balanced">Balanced</option>
@@ -3492,7 +3667,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setView('templates')}
+                    onClick={() => runWithDraftGuard(() => setView('templates'))}
                     className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-[#B48232] dark:text-[#D8A857] border border-[#DDD9CC] dark:border-[#2B4038] bg-[#FBF7EE] dark:bg-[#171E1A] hover:bg-[#F3E9D2] dark:hover:bg-[#202922] rounded-md transition-colors cursor-pointer whitespace-nowrap"
                   >
                     All {TEMPLATE_OPTIONS.length}
@@ -3518,9 +3693,52 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+              {/* Mobile View Switcher (< lg) so Editing & Live Preview never clip or collide */}
+              <div
+                role="tablist"
+                aria-label="Invoice Studio mobile view"
+                className="no-print lg:hidden grid grid-cols-2 gap-1.5 p-1 bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileBuilderPane === 'editor'}
+                  onClick={() => setMobileBuilderPane('editor')}
+                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    mobileBuilderPane === 'editor'
+                      ? 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F]'
+                      : 'text-[#5C6761] dark:text-[#9CA9A3] hover:text-[#0F3D34] dark:hover:text-[#F2F4F1]'
+                  }`}
+                >
+                  <FileEdit className="w-3.5 h-3.5" aria-hidden="true" />
+                  Edit Steps ({step}/4)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileBuilderPane === 'preview'}
+                  onClick={() => setMobileBuilderPane('preview')}
+                  className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    mobileBuilderPane === 'preview'
+                      ? 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F]'
+                      : 'text-[#5C6761] dark:text-[#9CA9A3] hover:text-[#0F3D34] dark:hover:text-[#F2F4F1]'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Preview</span>
+                  <span className="font-mono text-[11px] opacity-85">
+                    {formatCurrency(builderPayable, invoice.currency)}
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start min-w-0">
                 {/* Left Pane: Guided 4-Step Wizard */}
-                <div className="no-print lg:col-span-5">
+                <div
+                  className={`no-print lg:col-span-5 min-w-0 w-full ${
+                    mobileBuilderPane === 'editor' ? 'block' : 'hidden lg:block'
+                  }`}
+                >
                   <GuidedInvoiceWizard
                     step={step}
                     onSelectStep={setStep}
@@ -3550,8 +3768,12 @@ export default function App() {
                       handleAutoSendWhatsAppApi(payload, invoice)
                     }
                     onOpenIntegrations={() => setIntegrationsModalOpen(true)}
-                    onOpenTemplatesGallery={() => setView('templates')}
-                    onOpenFollowUps={() => setView('followups')}
+                    onOpenTemplatesGallery={() =>
+                      runWithDraftGuard(() => setView('templates'))
+                    }
+                    onOpenFollowUps={() =>
+                      runWithDraftGuard(() => setView('followups'))
+                    }
                     onOpenPayments={() => setPaymentModalInvoiceId(invoice.id)}
                     savedPayoutProfiles={savedPayoutProfiles}
                     onApplyPayoutProfile={handleApplyPayoutProfile}
@@ -3560,12 +3782,16 @@ export default function App() {
                 </div>
 
                 {/* Right Pane: Dynamic Live Invoice Preview */}
-                <div className="print-only-container lg:col-span-7 space-y-2.5 lg:sticky lg:top-20">
-                  <div className="no-print flex items-center justify-between px-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+                <div
+                  className={`print-only-container lg:col-span-7 min-w-0 w-full space-y-2.5 lg:sticky lg:top-20 ${
+                    mobileBuilderPane === 'preview' ? 'block' : 'hidden lg:block'
+                  }`}
+                >
+                  <div className="no-print flex items-center justify-between gap-2 px-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
                     <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                       Live A4 Preview
                     </span>
-                    <span>Click any section on the sheet to edit</span>
+                    <span className="truncate">Tap any section on the sheet to edit</span>
                   </div>
 
                   <InvoicePreview
@@ -3573,6 +3799,7 @@ export default function App() {
                     onJumpToStep={(targetStep) => {
                       setView('builder');
                       setStep(targetStep);
+                      setMobileBuilderPane('editor');
                     }}
                   />
                 </div>
@@ -3766,6 +3993,7 @@ export default function App() {
         detailItems={confirmState?.detailItems}
         confirmLabel={confirmState?.confirmLabel || 'Confirm'}
         secondaryLabel={confirmState?.secondaryLabel}
+        cancelLabel={confirmState?.cancelLabel}
         isBusy={isWorkspaceBusy}
         onConfirm={() => {
           if (confirmState) void confirmState.onConfirm();

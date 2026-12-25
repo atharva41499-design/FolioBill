@@ -322,11 +322,21 @@ export function PaymentManagerModal({
                 </label>
                 <input
                   id="pay-amount"
-                  type="number"
-                  min="0.01"
-                  step="any"
+                  type="text"
+                  inputMode="decimal"
                   value={amountInput}
-                  onChange={(e) => setAmountInput(e.target.value)}
+                  onChange={(e) => {
+                    let cleaned = e.target.value.replace(/[^0-9.]/g, '');
+                    const firstDot = cleaned.indexOf('.');
+                    if (firstDot !== -1) {
+                      cleaned =
+                        cleaned.slice(0, firstDot + 1) +
+                        cleaned.slice(firstDot + 1).replace(/\./g, '');
+                    }
+                    cleaned = cleaned.replace(/^0+(?=\d)/, '');
+                    if (cleaned.startsWith('.')) cleaned = `0${cleaned}`;
+                    setAmountInput(cleaned);
+                  }}
                   placeholder="0.00"
                   className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1]"
                 />

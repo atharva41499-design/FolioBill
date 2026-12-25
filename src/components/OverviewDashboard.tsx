@@ -7,6 +7,7 @@ import {
   Send,
 } from 'lucide-react';
 import { useMemo } from 'react';
+import { motion } from 'motion/react';
 import type {
   CurrencyCode,
   InvoiceData,
@@ -103,10 +104,10 @@ export function OverviewDashboard({
       <div className="flex flex-wrap items-end justify-between gap-4 pb-2">
         <div>
           <h2 className="font-serif text-3xl font-medium tracking-[-0.025em] text-[#0F3D34] dark:text-[#F2F4F1]">
-            {userName ? `Welcome back, ${userName.split(' ')[0]}` : 'Your studio at a glance'}
+            {userName ? `Welcome back, ${userName.split(' ')[0]}` : 'Your work at a glance'}
           </h2>
           <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
-            Create polished invoices, keep payout details saved once, and automate polite reminders.
+            Register any gig, trade job, shop order, or creative bill, save your UPI & bank details once, and chase dues cleanly on WhatsApp, SMS, or Gmail.
           </p>
         </div>
 
@@ -117,7 +118,7 @@ export function OverviewDashboard({
             className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
           >
             <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-            {messagingConfigured ? 'Edit Messaging Setup' : 'Set up Email & WhatsApp'}
+            {messagingConfigured ? 'Edit Messaging Setup' : 'Set up Email, WhatsApp & SMS'}
           </button>
           <button
             type="button"
@@ -246,9 +247,12 @@ export function OverviewDashboard({
               {recentInvoices.map((inv) => {
                 const total = calculateInvoiceTotalsFor(inv).netPayable;
                 return (
-                  <button
+                  <motion.button
                     key={inv.id}
                     type="button"
+                    whileHover={{ x: 2 }}
+                    whileTap={{ scale: 0.99 }}
+                    transition={{ duration: 0.14 }}
                     onClick={() => onLoadInvoice(inv)}
                     className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-[#F8F6F0] dark:hover:bg-[#182621]/60 transition-colors cursor-pointer"
                   >
@@ -264,7 +268,7 @@ export function OverviewDashboard({
                     <span className="font-mono text-sm font-semibold tabular-nums text-[#0F3D34] dark:text-[#F2F4F1] shrink-0">
                       {formatCurrency(total, inv.currency)}
                     </span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -274,7 +278,11 @@ export function OverviewDashboard({
         {/* Right Side Action & Status Stack */}
         <div className="lg:col-span-4 space-y-5">
           {/* Default Bank Profile Card */}
-          <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg p-5 space-y-3">
+          <motion.div
+            whileHover={{ y: -2 }}
+            transition={{ duration: 0.16 }}
+            className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg p-5 space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                 Saved Bank Profile
@@ -309,10 +317,14 @@ export function OverviewDashboard({
             >
               {defaultProfile ? 'Manage Bank Vault' : 'Save Your First Account'}
             </button>
-          </div>
+          </motion.div>
 
           {/* Reminders Card */}
-          <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg p-5 space-y-3">
+          <motion.div
+            whileHover={{ y: -2 }}
+            transition={{ duration: 0.16 }}
+            className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg p-5 space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                 Follow-ups
@@ -323,7 +335,7 @@ export function OverviewDashboard({
               {dueCandidates.length > 0
                 ? `${dueCandidates.length} ${
                     dueCandidates.length === 1 ? 'reminder is' : 'reminders are'
-                  } ready to send automatically.`
+                  } ready to go via Gmail, WhatsApp, or SMS.`
                 : 'No overdue reminders waiting right now.'}
             </p>
             <button
@@ -333,10 +345,14 @@ export function OverviewDashboard({
             >
               Open Follow-ups
             </button>
-          </div>
+          </motion.div>
 
           {/* Browse Templates Card */}
-          <div className="bg-[#0F3D34] dark:bg-[#182621] text-[#F7F5EF] rounded-lg p-5 space-y-3">
+          <motion.div
+            whileHover={{ y: -2 }}
+            transition={{ duration: 0.16 }}
+            className="bg-[#0F3D34] dark:bg-[#182621] text-[#F7F5EF] rounded-lg p-5 space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">24 A4 Layouts</h3>
               <LayoutGrid className="w-4 h-4 text-[#D8A857]" aria-hidden="true" />
@@ -351,7 +367,7 @@ export function OverviewDashboard({
             >
               Explore Templates
             </button>
-          </div>
+          </motion.div>
         </div>
       </div>
     </div>

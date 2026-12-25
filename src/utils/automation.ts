@@ -5,13 +5,18 @@ import type {
 } from '../types/invoice';
 import {
   buildOpenInvoiceReminderPayloads,
+  buildSmsHref,
   extractContactsFromInvoice,
 } from './contactExtractor';
-import { calculateInvoiceTotalsFor, formatCurrency } from './invoiceMath';
+import {
+  calculateInvoiceTotalsFor,
+  formatCurrency,
+  sanitizeEmailSubject,
+} from './invoiceMath';
 import { sanitizePaymentLinkUrl } from './payments';
 
 export const DEFAULT_EMAIL_SUBJECT_TEMPLATE =
-  'Friendly Reminder: Invoice {{invoiceNumber}} — {{amount}}';
+  'Friendly Reminder: Invoice {{invoiceNumber}} - {{amount}}';
 
 export const DEFAULT_EMAIL_BODY_TEMPLATE = [
   'Hi {{client}},',
@@ -26,6 +31,9 @@ export const DEFAULT_EMAIL_BODY_TEMPLATE = [
 
 export const DEFAULT_WHATSAPP_BODY_TEMPLATE =
   'Hi {{client}}, quick follow-up on Invoice {{invoiceNumber}} from {{businessName}} for {{amount}} (due {{dueDate}}).{{noteInline}} Thank you!';
+
+export const DEFAULT_SMS_BODY_TEMPLATE =
+  'Hi {{client}}, quick reminder on Invoice {{invoiceNumber}} ({{amount}}, due {{dueDate}}) from {{businessName}}.{{noteInline}}';
 
 export const TEMPLATE_TOKENS: Array<{ token: string; description: string }> = [
   { token: '{{client}}', description: 'Client contact name' },
@@ -74,6 +82,8 @@ export interface DueReminderCandidate {
   subject: string;
   emailBody: string;
   whatsappBody: string;
+  smsBody: string;
+  smsHref: string;
 }
 
 export interface ScheduledReminderPlan {
@@ -200,13 +210,14 @@ export function resolveFollowUpMessages(
   );
   const contacts = extractContactsFromInvoice(invoice, defaultCountryCode);
 
-  const subject = config.emailSubjectTemplate?.trim()
+  const rawSubject = config.emailSubjectTemplate?.trim()
     ? renderFollowUpTemplate(
         config.emailSubjectTemplate,
         invoice,
         config.customFollowUpNote
       )
     : fallback.subject;
+  const subject = sanitizeEmailSubject(rawSubject);
 
   const emailBody = config.emailBodyTemplate?.trim()
     ? renderFollowUpTemplate(
@@ -228,12 +239,16 @@ export function resolveFollowUpMessages(
   const whatsappHref = waDigits
     ? `https://wa.me/${waDigits}?text=${encodeURIComponent(whatsappBody)}`
     : `https://wa.me/?text=${encodeURIComponent(whatsappBody)}`;
+  const smsBody = fallback.smsMessage;
+  const smsHref = buildSmsHref(waDigits, smsBody);
 
   return {
     subject,
     emailBody,
     whatsappBody,
     whatsappHref,
+    smsBody,
+    smsHref,
     recipientEmail: contacts.primaryEmail,
     recipientPhone: contacts.primaryPhone,
   };
@@ -311,6 +326,8 @@ export function computeDueReminderCandidates(
       subject: resolved.subject,
       emailBody: resolved.emailBody,
       whatsappBody: resolved.whatsappBody,
+      smsBody: resolved.smsBody,
+      smsHref: resolved.smsHref,
     });
   }
 

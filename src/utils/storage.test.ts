@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createBlankInvoice,
+  createGigJobSampleInvoice,
   createInfluencerSampleInvoice,
   createSmallBusinessSampleInvoice,
 } from '../data/presets';
 import {
+  areInvoicesDraftEquivalent,
   hasMeaningfulDraftContent,
+  isInvoiceDirtyComparedToSaved,
   isSampleInvoiceId,
   loadDeviceSavedInvoicesForUser,
   loadGuestBankDetails,
@@ -85,10 +88,13 @@ test('createBlankInvoice starts with completely empty bank, sender, client, and 
 test('hasMeaningfulDraftContent rejects sample invoices and accepts real user edits', () => {
   const creatorSample = createInfluencerSampleInvoice();
   const bizSample = createSmallBusinessSampleInvoice();
+  const gigSample = createGigJobSampleInvoice();
   assert.equal(isSampleInvoiceId(creatorSample.id), true);
   assert.equal(isSampleInvoiceId(bizSample.id), true);
+  assert.equal(isSampleInvoiceId(gigSample.id), true);
   assert.equal(hasMeaningfulDraftContent(creatorSample), false);
   assert.equal(hasMeaningfulDraftContent(bizSample), false);
+  assert.equal(hasMeaningfulDraftContent(gigSample), false);
 
   const edited = createBlankInvoice();
   edited.client.company = 'Acme Studios';
@@ -243,4 +249,49 @@ test('serializeInvoicesBackup and parseInvoicesBackup round-trip portable device
 
   assert.throws(() => parseInvoicesBackup('{"notInvoices":true}'));
 });
+
+test('isInvoiceDirtyComparedToSaved detects partial edits and ignores saved or untouched baselines', () => {
+  const blank = createBlankInvoice();
+  blank.bank.bankName = 'HDFC';
+  // Prefilled blank that hasn't been touched since load is NOT dirty
+  assert.equal(isInvoiceDirtyComparedToSaved(blank, [], blank), false);
+
+  // Editing an invoice relative to baseline makes it dirty
+  const editedBlank = {
+    ...blank,
+    client: { ...blank.client, company: 'Kaveri Crafts' },
+  };
+  assert.equal(isInvoiceDirtyComparedToSaved(editedBlank, [], blank), true);
+
+  // Matching a saved invoice (even if updatedAt differs) is NOT dirty
+  const savedCopy = {
+    ...editedBlank,
+    id: 'inv_saved_1',
+    updatedAt: '2026-12-25T10:00:00.000Z',
+  };
+  const sameAsSaved = {
+    ...savedCopy,
+    updatedAt: '2026-12-25T11:00:00.000Z',
+    exportedAt: '2026-12-25T11:00:00.000Z',
+  };
+  assert.equal(areInvoicesDraftEquivalent(savedCopy, sameAsSaved), true);
+  assert.equal(isInvoiceDirtyComparedToSaved(sameAsSaved, [savedCopy], savedCopy), false);
+
+  // Changing notes/rate on a saved invoice marks it dirty
+  const modifiedSaved = {
+    ...sameAsSaved,
+    notes: 'Updated payment window',
+  };
+  assert.equal(isInvoiceDirtyComparedToSaved(modifiedSaved, [savedCopy], savedCopy), true);
+
+  // Untouched sample is clean; modified sample becomes dirty
+  const sample = createInfluencerSampleInvoice();
+  assert.equal(isInvoiceDirtyComparedToSaved(sample, [], sample), false);
+  const modifiedSample = {
+    ...sample,
+    client: { ...sample.client, company: 'Edited Brand' },
+  };
+  assert.equal(isInvoiceDirtyComparedToSaved(modifiedSample, [], sample), true);
+});
+
 

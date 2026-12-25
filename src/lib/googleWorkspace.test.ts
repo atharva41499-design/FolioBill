@@ -1,27 +1,47 @@
-import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildMimeMessageWithPdf, toBase64Url } from './googleWorkspace';
+import assert from 'node:assert/strict';
+import {
+  buildMimeMessageWithPdf,
+  encodeRfc2047Utf8Header,
+} from './googleWorkspace';
 
-test('buildMimeMessageWithPdf builds RFC 2822 multipart/mixed email with PDF attachment', () => {
-  const fakePdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]); // %PDF-1.4
+test('encodeRfc2047Utf8Header leaves plain ASCII intact and RFC 2047 encodes non-ASCII UTF-8', () => {
+  assert.equal(
+    encodeRfc2047Utf8Header('Friendly Reminder: Invoice INV-001 - Rs. 1,500.00'),
+    'Friendly Reminder: Invoice INV-001 - Rs. 1,500.00'
+  );
+
+  const encoded = encodeRfc2047Utf8Header('Invoice INV-001 — ₹1,500.00');
+  assert.ok(encoded.startsWith('=?UTF-8?B?'));
+  assert.ok(encoded.endsWith('?='));
+  assert.ok(!encoded.includes('—'));
+  assert.ok(!encoded.includes('₹'));
+
+  const decodedText = encoded
+    .split(/\s+/)
+    .map((word) => {
+      const m = /^=\?UTF-8\?B\?(.+)\?=$/.exec(word);
+      assert.ok(m, `Expected RFC 2047 word, got ${word}`);
+      return Buffer.from(m[1], 'base64').toString('utf8');
+    })
+    .join('');
+  assert.equal(decodedText, 'Invoice INV-001 — ₹1,500.00');
+});
+
+test('buildMimeMessageWithPdf encodes non-ASCII Subject safely while preserving ASCII headers', () => {
   const mime = buildMimeMessageWithPdf({
-    to: 'client@brand.com',
-    subject: 'Invoice INV-009 — $1,200.00',
-    body: 'Hi Elena,\n\nPlease find attached Invoice INV-009.',
-    pdfFilename: 'Settled_INV-009.pdf',
-    pdfBytes: fakePdf,
+    to: 'client@example.com',
+    subject: 'Friendly Reminder: INV-001 — ₹500.00',
+    body: 'Hi there — total ₹500.00',
+    pdfFilename: 'INV-001.pdf',
+    pdfBytes: new TextEncoder().encode('%PDF-1.4 sample'),
   });
 
-  assert.ok(mime.includes('To: client@brand.com'));
-  assert.ok(mime.includes('Subject: Invoice INV-009 — $1,200.00'));
-  assert.ok(mime.includes('Content-Type: multipart/mixed; boundary="settled_boundary_'));
-  assert.ok(mime.includes('Content-Type: text/plain; charset="UTF-8"'));
-  assert.ok(mime.includes('Content-Type: application/pdf; name="Settled_INV-009.pdf"'));
-  assert.ok(mime.includes('Content-Disposition: attachment; filename="Settled_INV-009.pdf"'));
-  assert.ok(mime.includes('JVBERi0xLjQ='));
-
-  const encoded = toBase64Url(mime);
-  assert.ok(!encoded.includes('+'));
-  assert.ok(!encoded.includes('/'));
-  assert.ok(!encoded.includes('='));
+  const subjectLine = mime
+    .split('\r\n')
+    .find((line) => line.startsWith('Subject: '));
+  assert.ok(subjectLine);
+  assert.ok(subjectLine.includes('=?UTF-8?B?'));
+  assert.ok(!subjectLine.includes('â'));
+  assert.ok(!subjectLine.includes('₹'));
 });

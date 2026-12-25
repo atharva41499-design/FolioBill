@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   buildEmailDispatchPayload,
   buildOpenInvoiceReminderPayloads,
+  buildSmsDispatchPayload,
+  buildSmsHref,
   buildWhatsAppDispatchPayload,
   extractContactSnippet,
   extractContactsFromInvoice,
@@ -108,5 +110,36 @@ test('dispatch and reminder payloads quote net payable amount when TDS applies',
   // Base 10,000 + 18% GST (1,800) = 11,800 gross; less 10% TDS (1,000) = 10,800 net
   const reminder = buildOpenInvoiceReminderPayloads(inv, '91');
   assert.ok(reminder.subject.includes('10,800.00'));
+  assert.ok(reminder.subject.includes('Rs. '));
+  assert.ok(!reminder.subject.includes('₹'));
+  assert.ok(!reminder.subject.includes('—'));
+
+  const totals = calculateInvoiceTotals(inv.items, 'percent', 0, inv.taxRate, {
+    taxMode: inv.taxMode,
+    gstRegime: inv.gstRegime,
+    tdsEnabled: inv.tdsEnabled,
+    tdsRate: inv.tdsRate,
+  });
+  const email = buildEmailDispatchPayload(inv, totals, 'aarav@brand.in');
+  assert.ok(email.subject.includes('Rs. 10,800.00'));
+  assert.ok(!email.subject.includes('₹'));
+  assert.ok(!email.subject.includes('—'));
+});
+
+test('buildSmsHref and buildSmsDispatchPayload produce platform-clean SMS links', () => {
+  const inv = createBlankInvoice();
+  inv.currency = 'INR';
+  inv.invoiceNumber = 'INV-311';
+  inv.sender.businessName = 'Plated';
+  inv.client.name = 'Asmi';
+  inv.items = [{ id: '1', description: 'Reel', details: '', quantity: 1, rate: 5000 }];
+  const totals = calculateInvoiceTotals(inv.items, 'percent', 0, 0);
+
+  const sms = buildSmsDispatchPayload(inv, totals, '919876543210');
+  assert.equal(sms.phoneDigits, '919876543210');
+  assert.ok(sms.message.includes('Rs. 5,000.00'));
+  assert.ok(sms.smsHref.startsWith('sms:+919876543210?body='));
+  assert.ok(buildSmsHref('919876543210', 'Hi', 'ios').startsWith('sms:+919876543210&body='));
+  assert.ok(buildSmsHref('', 'Hi', 'standard').startsWith('sms:?body='));
 });
 

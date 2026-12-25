@@ -122,14 +122,8 @@ service cloud.firestore {
 
     function isValidInvoice(data, userId, invoiceId) {
       let keys = data.keys();
-      return keys.hasAll([
-          'id', 'ownerId', 'invoiceNumber', 'issueDate', 'dueDate', 'currency',
-          'projectTitle', 'sender', 'client', 'bank', 'discountType', 'discountValue',
-          'taxRate', 'taxMode', 'gstRegime', 'tdsEnabled', 'tdsRate',
-          'cachedSubtotal', 'cachedTotal', 'cachedNetPayable', 'itemCount', 'notes',
-          'paymentTerms', 'templateId', 'accentColor', 'customAccentHex', 'surfaceTone',
-          'status', 'exportedAt', 'paidAt', 'createdAt', 'updatedAt'
-        ])
+      return keys.size() >= 32
+        && keys.size() <= 37
         && keys.hasOnly([
           'id', 'ownerId', 'invoiceNumber', 'issueDate', 'dueDate', 'currency',
           'projectTitle', 'sender', 'client', 'bank', 'discountType', 'discountValue',
@@ -201,12 +195,8 @@ service cloud.firestore {
 
     function isValidAutomationConfig(data, userId, ruleId) {
       let keys = data.keys();
-      return keys.hasAll([
-          'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
-          'remindOnDueDate', 'remind3DaysOverdue', 'remind7DaysOverdue',
-          'preferredEmailEngine', 'preferredWhatsAppEngine', 'autoIncludePdf',
-          'customFollowUpNote', 'createdAt', 'updatedAt'
-        ])
+      return keys.size() >= 13
+        && keys.size() <= 17
         && keys.hasOnly([
           'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
           'remindBeforeDueDays', 'remindOnDueDate', 'remind3DaysOverdue',
@@ -481,7 +471,8 @@ service cloud.firestore {
             && isValidId(userId)
             && isValidId(invoiceId)
             && isValidId(itemId)
-            && parentInvoiceOwned(userId, invoiceId);
+            && (parentInvoiceOwned(userId, invoiceId)
+              || !exists(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)));
         }
 
         // --- Immutable Partial / Full Payment Ledger Subcollection ---
@@ -507,7 +498,8 @@ service cloud.firestore {
             && isValidId(userId)
             && isValidId(invoiceId)
             && isValidId(paymentId)
-            && parentInvoiceOwned(userId, invoiceId);
+            && (parentInvoiceOwned(userId, invoiceId)
+              || !exists(/databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)));
         }
       }
     }

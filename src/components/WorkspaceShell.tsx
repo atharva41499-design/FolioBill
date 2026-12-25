@@ -28,6 +28,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ThemeMode, WorkspaceView } from '../types/invoice';
 import { DropdownMenu, type DropdownOption } from './DropdownMenu';
 
@@ -45,6 +46,7 @@ interface WorkspaceShellProps {
   messagingConnected: boolean;
   onSelectView: (view: WorkspaceView) => void;
   onCreateBlank: () => void;
+  onLoadGigSample?: () => void;
   onLoadCreatorSample: () => void;
   onLoadBusinessSample: () => void;
   onSaveInvoice: () => void;
@@ -78,11 +80,11 @@ const VIEW_TITLES: Record<WorkspaceView, { title: string; subtitle: string }> = 
   },
   templates: {
     title: 'Templates',
-    subtitle: 'Sixteen architectural A4 layouts rendered live with your palette',
+    subtitle: 'Twenty-four architectural A4 layouts rendered live with your palette',
   },
   followups: {
     title: 'Follow-ups',
-    subtitle: 'Automated email and WhatsApp reminders without manual chasing',
+    subtitle: 'Automated email, WhatsApp, and SMS reminders without manual chasing',
   },
 };
 
@@ -100,6 +102,7 @@ export function WorkspaceShell({
   messagingConnected,
   onSelectView,
   onCreateBlank,
+  onLoadGigSample,
   onLoadCreatorSample,
   onLoadBusinessSample,
   onSaveInvoice,
@@ -149,7 +152,7 @@ export function WorkspaceShell({
       id: 'templates',
       label: 'Templates',
       icon: <LayoutGrid className="w-4 h-4" aria-hidden="true" />,
-      count: 16,
+      count: 24,
     },
     {
       id: 'followups',
@@ -168,18 +171,30 @@ export function WorkspaceShell({
       icon: <FilePlus2 className="w-4 h-4" aria-hidden="true" />,
       onSelect: onCreateBlank,
     },
+    ...(onLoadGigSample
+      ? [
+          {
+            id: 'gig',
+            label: 'Gig / Trade Job (INR)',
+            description: 'Carpentry, repair, haulage or daily work bill',
+            icon: <Briefcase className="w-4 h-4" aria-hidden="true" />,
+            dividerBefore: true,
+            onSelect: onLoadGigSample,
+          },
+        ]
+      : []),
     {
       id: 'creator',
-      label: 'Creator Sample',
-      description: 'Brand deal / sponsored content layout',
+      label: 'Creator / Freelance Sample',
+      description: 'Sponsored shoot or project billing layout',
       icon: <Sparkles className="w-4 h-4" aria-hidden="true" />,
-      dividerBefore: true,
+      dividerBefore: !onLoadGigSample,
       onSelect: onLoadCreatorSample,
     },
     {
       id: 'business',
-      label: 'Business Sample',
-      description: 'Multi-item studio / agency retainer example',
+      label: 'Small Business Sample',
+      description: 'Multi-item shop, agency or stock order',
       icon: <Briefcase className="w-4 h-4" aria-hidden="true" />,
       onSelect: onLoadBusinessSample,
     },
@@ -229,8 +244,8 @@ export function WorkspaceShell({
         },
         {
           id: 'messaging',
-          label: 'Email & WhatsApp Setup',
-          description: 'Reply-to email, WhatsApp number & cadence',
+          label: 'Email, WhatsApp & SMS Setup',
+          description: 'Reply-to email, WhatsApp, SMS & cadence',
           icon: <MessageSquare className="w-4 h-4" aria-hidden="true" />,
           onSelect: onOpenMessagingSetup,
         },
@@ -273,7 +288,7 @@ export function WorkspaceShell({
         },
         {
           id: 'messaging',
-          label: 'Email & WhatsApp Setup',
+          label: 'Email, WhatsApp & SMS Setup',
           icon: <MessageSquare className="w-4 h-4" aria-hidden="true" />,
           onSelect: onOpenMessagingSetup,
         },
@@ -402,22 +417,30 @@ export function WorkspaceShell({
                 onClick={() => handleNavClick(item.id)}
                 title={isCollapsed ? item.label : undefined}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-[36px] flex items-center ${
+                className={`relative w-full min-h-[38px] flex items-center ${
                   isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'
                 } rounded-md text-[13px] transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white dark:bg-[#182621] text-[#0F3D34] dark:text-[#F2F4F1] font-semibold border border-[#DDD9CC] dark:border-[#2B4038]'
-                    : 'text-[#3F4A45] dark:text-[#9CA9A3] font-medium hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] border border-transparent'
+                    ? 'text-[#0F3D34] dark:text-[#F2F4F1] font-semibold'
+                    : 'text-[#3F4A45] dark:text-[#9CA9A3] font-medium hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1]'
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={active ? 'text-[#0F3D34] dark:text-[#34D399]' : ''}>
+                {active && (
+                  <motion.span
+                    layoutId={isMobile ? 'workspace-nav-mobile' : 'workspace-nav-desktop'}
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] shadow-[0_1px_2px_rgba(15,61,52,0.06)]"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <span className={`transition-transform duration-150 ${active ? 'text-[#0F3D34] dark:text-[#34D399] scale-105' : ''}`}>
                     {item.icon}
                   </span>
                   {!isCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
                 {!isCollapsed && typeof item.count === 'number' && (
-                  <span className="font-mono text-[11px] tabular-nums text-[#6F7A74] dark:text-[#72807A]">
+                  <span className="relative z-10 font-mono text-[11px] tabular-nums text-[#6F7A74] dark:text-[#72807A]">
                     {item.count}
                   </span>
                 )}
@@ -441,23 +464,31 @@ export function WorkspaceShell({
                 onClick={() => handleNavClick(item.id)}
                 title={isCollapsed ? item.label : undefined}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-[36px] flex items-center ${
+                className={`relative w-full min-h-[38px] flex items-center ${
                   isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'
                 } rounded-md text-[13px] transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white dark:bg-[#182621] text-[#0F3D34] dark:text-[#F2F4F1] font-semibold border border-[#DDD9CC] dark:border-[#2B4038]'
-                    : 'text-[#3F4A45] dark:text-[#9CA9A3] font-medium hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] border border-transparent'
+                    ? 'text-[#0F3D34] dark:text-[#F2F4F1] font-semibold'
+                    : 'text-[#3F4A45] dark:text-[#9CA9A3] font-medium hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1]'
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <span className={active ? 'text-[#0F3D34] dark:text-[#34D399]' : ''}>
+                {active && (
+                  <motion.span
+                    layoutId={isMobile ? 'workspace-nav-mobile' : 'workspace-nav-desktop'}
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#2B4038] shadow-[0_1px_2px_rgba(15,61,52,0.06)]"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <span className={`transition-transform duration-150 ${active ? 'text-[#0F3D34] dark:text-[#34D399] scale-105' : ''}`}>
                     {item.icon}
                   </span>
                   {!isCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
                 {!isCollapsed && typeof item.count === 'number' && (
                   <span
-                    className={`font-mono text-[11px] tabular-nums ${
+                    className={`relative z-10 font-mono text-[11px] tabular-nums ${
                       item.highlightCount
                         ? 'font-semibold text-[#B48232] dark:text-[#D8A857]'
                         : 'text-[#6F7A74] dark:text-[#72807A]'
@@ -502,7 +533,7 @@ export function WorkspaceShell({
             onOpenMessagingSetup();
             setMobileMenuOpen(false);
           }}
-          title={isCollapsed ? 'Email & WhatsApp Setup' : undefined}
+          title={isCollapsed ? 'Email, WhatsApp & SMS Setup' : undefined}
           className={`w-full min-h-[36px] flex items-center ${
             isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'
           } rounded-md text-xs font-medium text-[#3F4A45] dark:text-[#9CA9A3] hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors cursor-pointer`}
@@ -553,11 +584,11 @@ export function WorkspaceShell({
       {/* Mobile Drawer Overlay */}
       {mobileMenuOpen && (
         <div
-          className="no-print lg:hidden fixed inset-0 z-50 flex bg-black/45"
+          className="no-print lg:hidden fixed inset-0 z-50 flex bg-black/45 backdrop-blur-[2px] backdrop-enter"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="w-[264px] max-w-[85vw] h-full shadow-2xl"
+            className="w-[264px] max-w-[85vw] h-full shadow-2xl drawer-enter"
             onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarContent(false, true)}
@@ -566,9 +597,9 @@ export function WorkspaceShell({
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 overflow-x-hidden flex flex-col">
         {/* Clean Context Top Header with Working Dropdowns */}
-        <header className="no-print sticky top-0 z-30 h-14 px-4 sm:px-6 lg:px-8 bg-[#F3F0E8]/96 dark:bg-[#0A110F]/96 border-b border-[#DDD9CC] dark:border-[#20302A] flex items-center justify-between gap-4">
+        <header className="no-print sticky top-0 z-30 h-14 px-3 sm:px-6 lg:px-8 bg-[#F3F0E8]/96 dark:bg-[#0A110F]/96 border-b border-[#DDD9CC] dark:border-[#20302A] flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -609,14 +640,29 @@ export function WorkspaceShell({
             <button
               type="button"
               onClick={onSaveInvoice}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shadow-xs ${
+                justSaved
+                  ? 'bg-emerald-700 dark:bg-[#34D399] text-white dark:text-[#06130F]'
+                  : 'bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7]'
+              }`}
             >
-              {justSaved ? (
-                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              <span>{justSaved ? 'Saved' : 'Save Invoice'}</span>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={justSaved ? 'saved' : 'save'}
+                  initial={{ opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.85 }}
+                  transition={{ duration: 0.14 }}
+                  className="inline-flex items-center gap-1.5"
+                >
+                  {justSaved ? (
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>{justSaved ? 'Saved' : 'Save Invoice'}</span>
+                </motion.span>
+              </AnimatePresence>
             </button>
 
             {/* Secondary Export / Print Dropdown */}
@@ -659,10 +705,76 @@ export function WorkspaceShell({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          {children}
+        <main className="flex-1 min-w-0 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:py-6 pb-20 lg:pb-6">
+          <div key={view} className="view-enter">
+            {children}
+          </div>
         </main>
       </div>
+
+      {/* Compact Mobile Thumb Navigation Bar (<10% mobile height cap) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[56px] bg-[#F3F0E8]/95 dark:bg-[#0D1613]/95 backdrop-blur-md border-t border-[#DDD9CC] dark:border-[#20302A] grid grid-cols-5 items-center px-1"
+      >
+        {(
+          [
+            { id: 'overview' as const, label: 'Home', icon: <Home className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'builder' as const, label: 'Studio', icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'saved' as const, label: 'Bills', icon: <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'templates' as const, label: 'Styles', icon: <LayoutGrid className="w-4 h-4" aria-hidden="true" /> },
+          ]
+        ).map((tab) => {
+          const active = view === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleNavClick(tab.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`relative h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-md cursor-pointer ${
+                active
+                  ? 'text-[#0F3D34] dark:text-[#34D399] font-semibold'
+                  : 'text-[#5C6761] dark:text-[#9CA9A3] font-medium'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="mobile-bottom-active"
+                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                  aria-hidden="true"
+                  className="absolute inset-x-2 top-0 h-[2px] rounded-full bg-[#0F3D34] dark:bg-[#34D399]"
+                />
+              )}
+              {tab.icon}
+              <span className="text-[10px] leading-none whitespace-nowrap">{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => handleNavClick('followups')}
+          aria-current={view === 'followups' ? 'page' : undefined}
+          className={`relative h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-md cursor-pointer ${
+            view === 'followups'
+              ? 'text-[#0F3D34] dark:text-[#34D399] font-semibold'
+              : 'text-[#5C6761] dark:text-[#9CA9A3] font-medium'
+          }`}
+        >
+          {view === 'followups' && (
+            <motion.span
+              layoutId="mobile-bottom-active"
+              transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+              aria-hidden="true"
+              className="absolute inset-x-2 top-0 h-[2px] rounded-full bg-[#0F3D34] dark:bg-[#34D399]"
+            />
+          )}
+          <Send className="w-4 h-4" aria-hidden="true" />
+          <span className="text-[10px] leading-none whitespace-nowrap">
+            {dueCount > 0 ? `Chase (${dueCount})` : 'Follow-up'}
+          </span>
+        </button>
+      </nav>
     </div>
   );
 }

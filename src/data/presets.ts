@@ -564,3 +564,92 @@ export function createSmallBusinessSampleInvoice(
     updatedAt: new Date().toISOString(),
   };
 }
+
+export function createGigJobSampleInvoice(
+  savedBank?: BankDetails,
+  savedSender?: SenderProfile
+): InvoiceData {
+  const hasSavedBank =
+    savedBank &&
+    (savedBank.bankName.trim() ||
+      savedBank.accountNumber.trim() ||
+      savedBank.accountHolder.trim() ||
+      savedBank.upiOrHandle.trim());
+
+  const hasSavedSender =
+    savedSender && (savedSender.businessName.trim() || savedSender.email.trim());
+
+  return {
+    id: `inv_sample_gig_${Date.now()}`,
+    invoiceNumber: 'JOB-108',
+    issueDate: getTodayIso(),
+    dueDate: getDueDateIso(7),
+    currency: 'INR',
+    projectTitle: 'Timber Haulage, Unloading & Site Fitting',
+    sender: hasSavedSender
+      ? { ...EMPTY_SENDER_PROFILE, ...savedSender }
+      : {
+          businessName: 'Your Work / Service Name',
+          tagline: 'Independent Trades & Gig Work',
+          email: '',
+          phone: '',
+          address: '',
+          taxId: '',
+          websiteOrSocial: '',
+          logoDataUrl: savedSender?.logoDataUrl || '',
+        },
+    client: {
+      name: 'Client / Contractor Name',
+      company: 'Site or Homeowner',
+      email: '',
+      phone: '',
+      address: '',
+    },
+    bank: hasSavedBank
+      ? { ...EMPTY_BANK_DETAILS, ...savedBank }
+      : {
+          accountHolder: 'Your Name',
+          bankName: 'Your Bank',
+          accountNumber: '',
+          routingCode: '',
+          accountType: 'Savings / Current',
+          upiOrHandle: 'yournumber@upi',
+          bankBranchOrAddress: '',
+          qrMode: 'auto',
+          qrCodeDataUrl: '',
+        },
+    items: [
+      {
+        id: 'item_gig_1',
+        description: 'Material pickup, loading & transport (2 trips)',
+        details: 'Includes unloading at ground floor',
+        quantity: 2,
+        rate: 1400,
+      },
+      {
+        id: 'item_gig_2',
+        description: 'On-site fitting & labour charge',
+        details: 'Full day work + hardware screws',
+        quantity: 1,
+        rate: 1800,
+      },
+    ],
+    discountType: 'percent',
+    discountValue: 0,
+    taxRate: 0,
+    taxMode: 'simple',
+    gstRegime: 'cgst_sgst',
+    tdsEnabled: false,
+    tdsRate: 10,
+    notes: 'Scan the UPI QR code above to pay directly to bank account.',
+    paymentTerms: 'Due within 7 days of job completion.',
+    templateId: 'receipt',
+    accentColor: 'amber',
+    customAccentHex: '#D97706',
+    surfaceTone: 'light',
+    status: 'draft',
+    exportedAt: '',
+    paidAt: '',
+    updatedAt: new Date().toISOString(),
+  };
+}

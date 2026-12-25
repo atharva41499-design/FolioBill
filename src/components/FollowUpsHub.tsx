@@ -588,25 +588,42 @@ export function FollowUpsHub({
                               </button>
                             )}
                             {item.recipientPhoneDigits && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void onDispatchReminderWithAttachment(
-                                    item.invoice,
-                                    automationCapabilities.whatsappCloudConfigured
-                                      ? 'whatsapp-api-pdf'
-                                      : 'whatsapp-manual',
-                                    automationConfig.customFollowUpNote
-                                  )
-                                }
-                                className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-lg border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-40 cursor-pointer"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                {automationCapabilities.whatsappCloudConfigured
-                                  ? 'WhatsApp API'
-                                  : 'WhatsApp Web'}
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void onDispatchReminderWithAttachment(
+                                      item.invoice,
+                                      automationCapabilities.whatsappCloudConfigured
+                                        ? 'whatsapp-api-pdf'
+                                        : 'whatsapp-manual',
+                                      automationConfig.customFollowUpNote
+                                    )
+                                  }
+                                  className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-lg border border-emerald-700/30 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-40 cursor-pointer"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {automationCapabilities.whatsappCloudConfigured
+                                    ? 'WhatsApp API'
+                                    : 'WhatsApp'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void onDispatchReminderWithAttachment(
+                                      item.invoice,
+                                      'sms-manual',
+                                      automationConfig.customFollowUpNote
+                                    )
+                                  }
+                                  className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-lg border border-[#DDD9CC] dark:border-[#2B4038] bg-[#F7F5EF] dark:bg-[#182621] text-[#0F3D34] dark:text-[#E5EBE7] hover:bg-[#EBE7DC] dark:hover:bg-[#20302A] disabled:opacity-40 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                                  Messages
+                                </button>
+                              </>
                             )}
                             {onScheduleSingleFollowUp &&
                               (automationCapabilities.emailApiConfigured ||
@@ -1016,6 +1033,16 @@ export function FollowUpsHub({
                   {liveRendered.whatsappBody}
                 </p>
               </div>
+
+              <div className="rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-[#F7F5EF] dark:bg-[#182621]/60 p-4 space-y-2 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-[#0F3D34] dark:text-[#34D399]">
+                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                  Messages (SMS / iMessage) Preview
+                </div>
+                <p className="whitespace-pre-wrap text-[#2E3834] dark:text-[#E5EBE7] leading-relaxed">
+                  {liveRendered.smsBody}
+                </p>
+              </div>
             </div>
           </div>
         )}
@@ -1254,6 +1281,12 @@ export function FollowUpsHub({
                   desc: 'Connect your Google account once to send polished invoice PDFs straight from your own email address.',
                 },
                 {
+                  title: 'Messages (SMS / iMessage)',
+                  status: 'Ready now',
+                  connected: true,
+                  desc: 'Share invoice PDFs via your phone share sheet or launch Android Messages / iMessage with a crisp prefilled reminder.',
+                },
+                {
                   title: 'Automated Email Reminders',
                   status: automationCapabilities.emailApiConfigured
                     ? 'Active'
@@ -1265,17 +1298,9 @@ export function FollowUpsHub({
                   title: 'Automated WhatsApp Delivery',
                   status: automationCapabilities.whatsappCloudConfigured
                     ? 'Active'
-                    : 'Waiting for site owner activation',
+                    : 'Manual + Share Sheet ready',
                   connected: automationCapabilities.whatsappCloudConfigured,
-                  desc: 'Delivers invoice PDFs and polite follow-up messages directly to your client’s WhatsApp with no manual attaching.',
-                },
-                {
-                  title: 'CRM & Workflow Sync',
-                  status: automationCapabilities.webhookConfigured
-                    ? 'Active'
-                    : 'Optional',
-                  connected: automationCapabilities.webhookConfigured,
-                  desc: 'Automatically lets your site owner sync invoice events into spreadsheets or client trackers when enabled.',
+                  desc: 'Share directly to WhatsApp from any device, or let the site owner enable zero-touch PDF dispatch.',
                 },
               ].map((card) => (
                 <div
@@ -1312,11 +1337,11 @@ export function FollowUpsHub({
           role="dialog"
           aria-modal="true"
           aria-label="Preview follow-up message"
-          className="fixed inset-0 z-50 bg-zinc-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-zinc-950/55 backdrop-blur-xs flex items-center justify-center p-4 backdrop-enter"
           onClick={() => setPreviewCandidate(null)}
         >
           <div
-            className="w-full max-w-xl bg-white dark:bg-[#111B18] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden"
+            className="w-full max-w-xl bg-white dark:bg-[#111B18] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden modal-enter"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-3.5 border-b border-[#DDD9CC] dark:border-[#20302A] flex items-center justify-between">
@@ -1352,6 +1377,12 @@ export function FollowUpsHub({
                 <p className="font-semibold text-[#2E3834] dark:text-[#C9D3CE]">WhatsApp Caption</p>
                 <p className="p-3 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/25 whitespace-pre-wrap text-[#141917] dark:text-[#E5EBE7] leading-relaxed">
                   {previewModalResolved.whatsappBody}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <p className="font-semibold text-[#2E3834] dark:text-[#C9D3CE]">Messages (SMS) Copy</p>
+                <p className="p-3 rounded-lg bg-[#F7F5EF] dark:bg-[#182621] whitespace-pre-wrap text-[#141917] dark:text-[#E5EBE7] leading-relaxed">
+                  {previewModalResolved.smsBody}
                 </p>
               </div>
             </div>

@@ -15,6 +15,7 @@ import {
   Info,
   Lock,
   MessageCircle,
+  MessageSquare,
   Palette,
   Plus,
   Printer,
@@ -27,8 +28,9 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { TEMPLATE_OPTIONS } from '../data/presets';
+import { NumericInput } from './NumericInput';
 import type {
   AutomationCapabilities,
   AutomationConfig,
@@ -53,6 +55,7 @@ import {
 } from '../utils/colorPalette';
 import {
   buildEmailDispatchPayload,
+  buildSmsDispatchPayload,
   buildWhatsAppDispatchPayload,
   extractContactSnippet,
   extractContactsFromInvoice,
@@ -442,7 +445,7 @@ export function GuidedInvoiceWizard({
   const [recipientPhone, setRecipientPhone] = useState(
     detected.primaryPhone?.formatted || ''
   );
-  const [copiedState, setCopiedState] = useState<'email' | 'wa' | null>(null);
+  const [copiedState, setCopiedState] = useState<'email' | 'wa' | 'sms' | null>(null);
 
   useEffect(() => {
     const fresh = extractContactsFromInvoice(invoice, defaultCountryCode);
@@ -645,8 +648,13 @@ export function GuidedInvoiceWizard({
     totals,
     normalizedPhone?.e164Digits || ''
   );
+  const smsPayload = buildSmsDispatchPayload(
+    invoice,
+    totals,
+    normalizedPhone?.e164Digits || ''
+  );
 
-  const copyText = async (text: string, kind: 'email' | 'wa') => {
+  const copyText = async (text: string, kind: 'email' | 'wa' | 'sms') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedState(kind);
@@ -709,10 +717,19 @@ export function GuidedInvoiceWizard({
       </nav>
 
       {/* Step Content */}
-      <div className="p-5 sm:p-6 space-y-6">
-        {/* STEP 1: YOUR BANK & IDENTITY */}
-        {step === 1 && (
-          <div className="space-y-5">
+      <div className="p-5 sm:p-6">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            initial={{ opacity: 0, x: 8 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -8 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-6"
+          >
+            {/* STEP 1: YOUR BANK & IDENTITY */}
+            {step === 1 && (
+              <div className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="font-serif text-[22px] font-medium tracking-[-0.02em] text-[#0F3D34] dark:text-[#F2F4F1]">
@@ -1512,22 +1529,22 @@ export function GuidedInvoiceWizard({
                 onClick={() => onSelectStep(3)}
                 className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-[#F7F5EF] dark:text-[#06130F] bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] rounded-lg transition-colors cursor-pointer"
               >
-                Next: Deliverables
+                Next: Work &amp; Amount
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           </div>
         )}
 
-        {/* STEP 3: DELIVERABLES & PRICING */}
+        {/* STEP 3: WORK & PRICING */}
         {step === 3 && (
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
-                What did you deliver?
+                What job or work did you complete?
               </h2>
               <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
-                Set your invoice number, currency, and line items. The preview updates live as you type.
+                Add the work done, quantity or hours, and rate. The preview updates live as you type.
               </p>
             </div>
 
@@ -1622,7 +1639,7 @@ export function GuidedInvoiceWizard({
                 htmlFor="step3-project-title"
                 className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1.5"
               >
-                Project or Campaign Name (Optional)
+                Job or Project Name (Optional)
               </label>
               <input
                 id="step3-project-title"
@@ -1631,7 +1648,7 @@ export function GuidedInvoiceWizard({
                 onChange={(e) =>
                   onChangeInvoice({ ...invoice, projectTitle: e.target.value })
                 }
-                placeholder="e.g. Holiday Skincare Launch — Reels & Story Package"
+                placeholder="e.g. Wardrobe Carpentry, Electrical Fitting, Material Haul, or Shoot"
                 className={inputClass}
               />
             </div>
@@ -1640,7 +1657,7 @@ export function GuidedInvoiceWizard({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-[#2E3834] dark:text-[#C9D3CE]">
-                  Deliverables / Line Items
+                  Work Done / Line Items
                 </span>
                 <button
                   type="button"
@@ -1648,7 +1665,7 @@ export function GuidedInvoiceWizard({
                   className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F3D34] dark:text-[#F2F4F1] bg-[#EBE7DC] dark:bg-[#182621] hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Add Deliverable
+                  Add Work / Item
                 </button>
               </div>
 
@@ -1663,24 +1680,24 @@ export function GuidedInvoiceWizard({
                       <div className="flex-1 space-y-2">
                         <input
                           id={`step3-item-desc-${item.id}`}
-                          aria-label={`Deliverable ${idx + 1} title`}
+                          aria-label={`Item ${idx + 1} title`}
                           type="text"
                           value={item.description}
                           onChange={(e) =>
                             updateItem(item.id, { description: e.target.value })
                           }
-                          placeholder={`Deliverable or service #${idx + 1}`}
+                          placeholder={`Job, repair, trip, or service #${idx + 1}`}
                           className={compactInputClass}
                         />
                         <input
                           id={`step3-item-details-${item.id}`}
-                          aria-label={`Deliverable ${idx + 1} description`}
+                          aria-label={`Item ${idx + 1} description`}
                           type="text"
                           value={item.details}
                           onChange={(e) =>
                             updateItem(item.id, { details: e.target.value })
                           }
-                          placeholder="Optional detail (usage rights, hours, dimensions)"
+                          placeholder="Optional detail (hours, units, materials, or trip notes)"
                           className="w-full min-h-[34px] px-3 py-1 text-xs bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#2E3834] dark:text-[#C9D3CE] placeholder:text-zinc-400 focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                         />
                       </div>
@@ -1703,20 +1720,13 @@ export function GuidedInvoiceWizard({
                         >
                           Qty
                         </label>
-                        <input
+                        <NumericInput
                           id={`step3-qty-${item.id}`}
-                          type="number"
-                          min="0"
-                          step="any"
+                          ariaLabel={`Deliverable ${idx + 1} quantity`}
+                          min={0}
                           value={item.quantity}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              quantity: Math.max(
-                                0,
-                                parseFloat(e.target.value) || 0
-                              ),
-                            })
-                          }
+                          placeholder="1"
+                          onChange={(qty) => updateItem(item.id, { quantity: qty })}
                           className={`${compactInputClass} font-mono tabular-nums`}
                         />
                       </div>
@@ -1728,20 +1738,13 @@ export function GuidedInvoiceWizard({
                         >
                           Rate
                         </label>
-                        <input
+                        <NumericInput
                           id={`step3-rate-${item.id}`}
-                          type="number"
-                          min="0"
-                          step="any"
+                          ariaLabel={`Deliverable ${idx + 1} rate`}
+                          min={0}
                           value={item.rate}
-                          onChange={(e) =>
-                            updateItem(item.id, {
-                              rate: Math.max(
-                                0,
-                                parseFloat(e.target.value) || 0
-                              ),
-                            })
-                          }
+                          placeholder="0"
+                          onChange={(rate) => updateItem(item.id, { rate })}
                           className={`${compactInputClass} font-mono tabular-nums`}
                         />
                       </div>
@@ -1818,21 +1821,14 @@ export function GuidedInvoiceWizard({
                     >
                       Tax Rate (%)
                     </label>
-                    <input
+                    <NumericInput
                       id="step3-tax-rate"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="any"
+                      min={0}
+                      max={100}
                       value={invoice.taxRate}
-                      onChange={(e) =>
-                        onChangeInvoice({
-                          ...invoice,
-                          taxRate: Math.max(
-                            0,
-                            Math.min(100, parseFloat(e.target.value) || 0)
-                          ),
-                        })
+                      placeholder="0"
+                      onChange={(taxRate) =>
+                        onChangeInvoice({ ...invoice, taxRate })
                       }
                       className={`${compactInputClass} font-mono tabular-nums`}
                     />
@@ -1907,22 +1903,15 @@ export function GuidedInvoiceWizard({
                             {slab}%
                           </button>
                         ))}
-                        <input
+                        <NumericInput
                           id="step3-tax-rate"
-                          aria-label="Custom GST rate percentage"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="any"
+                          ariaLabel="Custom GST rate percentage"
+                          min={0}
+                          max={100}
                           value={invoice.taxRate}
-                          onChange={(e) =>
-                            onChangeInvoice({
-                              ...invoice,
-                              taxRate: Math.max(
-                                0,
-                                Math.min(100, parseFloat(e.target.value) || 0)
-                              ),
-                            })
+                          placeholder="0"
+                          onChange={(taxRate) =>
+                            onChangeInvoice({ ...invoice, taxRate })
                           }
                           className="w-16 min-h-[34px] px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                         />
@@ -2006,21 +1995,14 @@ export function GuidedInvoiceWizard({
                       <label htmlFor="step3-tds-rate" className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
                         Custom %:
                       </label>
-                      <input
+                      <NumericInput
                         id="step3-tds-rate"
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="any"
+                        min={0}
+                        max={100}
                         value={invoice.tdsRate}
-                        onChange={(e) =>
-                          onChangeInvoice({
-                            ...invoice,
-                            tdsRate: Math.max(
-                              0,
-                              Math.min(100, parseFloat(e.target.value) || 0)
-                            ),
-                          })
+                        placeholder="0"
+                        onChange={(tdsRate) =>
+                          onChangeInvoice({ ...invoice, tdsRate })
                         }
                         className="w-16 min-h-[32px] px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                       />
@@ -2141,20 +2123,13 @@ export function GuidedInvoiceWizard({
                       >
                         Discount
                       </label>
-                      <input
+                      <NumericInput
                         id="step3-discount-val"
-                        type="number"
-                        min="0"
-                        step="any"
+                        min={0}
                         value={invoice.discountValue}
-                        onChange={(e) =>
-                          onChangeInvoice({
-                            ...invoice,
-                            discountValue: Math.max(
-                              0,
-                              parseFloat(e.target.value) || 0
-                            ),
-                          })
+                        placeholder="0"
+                        onChange={(discountValue) =>
+                          onChangeInvoice({ ...invoice, discountValue })
                         }
                         className={`${compactInputClass} font-mono tabular-nums`}
                       />
@@ -2283,7 +2258,7 @@ export function GuidedInvoiceWizard({
                         });
                       }}
                       aria-pressed={isSelected}
-                      className={`text-left p-2.5 rounded-md border transition-colors cursor-pointer space-y-1.5 ${
+                      className={`text-left p-2.5 rounded-md border transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer space-y-1.5 ${
                         isSelected
                           ? 'border-zinc-900 dark:border-white bg-zinc-50 dark:bg-[#182621]'
                           : 'border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] hover:border-zinc-300 dark:hover:border-zinc-700'
@@ -2629,15 +2604,15 @@ export function GuidedInvoiceWizard({
 
             <hr className="border-zinc-200/70 dark:border-[#20302A]" />
 
-            {/* Automated Invoice Dispatch via Email & WhatsApp */}
+            {/* Multi-Channel Invoice Dispatch: Email, WhatsApp & Messages (SMS) */}
             <div className="space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <span className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#5C6761] dark:text-[#9CA9A3]">
-                    Automatic Delivery (No Compose Prompts)
+                    Send Invoice &amp; Follow-Ups
                   </span>
                   <p className="mt-1 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
-                    Attaches your rendered PDF and sends straight from your connected email or WhatsApp.
+                    Send straight via Gmail, WhatsApp, or normal Messages (SMS / iMessage) with your PDF ready to share.
                   </p>
                 </div>
                 {onOpenFollowUps && (
@@ -2700,7 +2675,7 @@ export function GuidedInvoiceWizard({
                     className={compactInputClass}
                   />
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     disabled={!emailValid || isExportingPdf}
@@ -2722,7 +2697,7 @@ export function GuidedInvoiceWizard({
                         });
                       }
                     }}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md transition-colors bg-zinc-900 dark:bg-zinc-100 hover:bg-[#165246] dark:hover:bg-[#6EE7B7] text-white dark:text-zinc-950 disabled:opacity-40 cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-lg transition-colors bg-zinc-900 dark:bg-zinc-100 hover:bg-[#165246] dark:hover:bg-[#6EE7B7] text-white dark:text-zinc-950 disabled:opacity-40 cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" aria-hidden="true" />
                     {automationConfig.preferredEmailEngine === 'email-api' &&
@@ -2742,7 +2717,7 @@ export function GuidedInvoiceWizard({
                             body: emailPayload.body,
                           })
                         }
-                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-40 transition-colors cursor-pointer"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-40 transition-colors cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" aria-hidden="true" />
                         Send via Auto Email
@@ -2756,11 +2731,11 @@ export function GuidedInvoiceWizard({
                         'email'
                       )
                     }
-                    className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                    className="min-h-[34px] inline-flex items-center gap-1 px-2.5 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                   >
                     {copiedState === 'email' ? (
                       <>
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
                         Copied
                       </>
                     ) : (
@@ -2782,29 +2757,29 @@ export function GuidedInvoiceWizard({
                         format: 'pdf',
                       })
                     }
-                    className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
+                    className="text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
                   >
-                    Open manually instead
+                    Share to Email app
                   </button>
                 </div>
               </div>
 
-              {/* WhatsApp row */}
-              <div className="py-4 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-3">
+              {/* Phone Channels: WhatsApp + Normal Messages (SMS / iMessage) */}
+              <div className="py-4 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
                     <label
                       htmlFor="step4-wa-phone"
                       className="block text-xs font-medium text-[#2E3834] dark:text-[#C9D3CE] mb-1"
                     >
-                      WhatsApp Number
+                      Client Phone (WhatsApp &amp; Messages)
                     </label>
                     <input
                       id="step4-wa-phone"
                       type="tel"
                       value={recipientPhone}
                       onChange={(e) => setRecipientPhone(e.target.value)}
-                      placeholder="+1 310 555 0198"
+                      placeholder="+91 98765 43210 or +1 310 555 0198"
                       className={`${compactInputClass} font-mono`}
                     />
                   </div>
@@ -2833,77 +2808,143 @@ export function GuidedInvoiceWizard({
                   </div>
                 </div>
 
-                {!automationCapabilities.whatsappCloudConfigured && (
-                  <p className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] leading-relaxed">
-                    Direct WhatsApp PDF delivery turns on once enabled by your site owner.{' '}
+                {/* WhatsApp actions */}
+                <div className="space-y-2">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-emerald-800 dark:text-emerald-400">
+                    WhatsApp
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {automationCapabilities.whatsappCloudConfigured ? (
+                      <button
+                        type="button"
+                        disabled={!waPayload.phoneDigits || isExportingPdf}
+                        onClick={() =>
+                          void onAutoSendWhatsAppApi({
+                            toDigits: waPayload.phoneDigits,
+                            caption: waPayload.message,
+                          })
+                        }
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        Send via WhatsApp + PDF
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isExportingPdf}
+                        onClick={() =>
+                          void onShareAttachmentToChannel({
+                            title: `Invoice ${invoice.invoiceNumber || ''}`,
+                            text: waPayload.message,
+                            fallbackHref: waPayload.whatsappHref,
+                            channelLabel: 'WhatsApp',
+                            format: 'pdf',
+                          })
+                        }
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        Send on WhatsApp + PDF
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={onOpenIntegrations}
-                      className="font-medium text-[#0F3D34] dark:text-[#F2F4F1] underline underline-offset-2 cursor-pointer"
-                    >
-                      Open Messaging Setup
-                    </button>
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-3">
-                  {automationCapabilities.whatsappCloudConfigured ? (
-                    <button
-                      type="button"
-                      disabled={!waPayload.phoneDigits || isExportingPdf}
+                      disabled={isExportingPdf}
                       onClick={() =>
-                        void onAutoSendWhatsAppApi({
-                          toDigits: waPayload.phoneDigits,
-                          caption: waPayload.message,
+                        void onShareAttachmentToChannel({
+                          title: `Invoice ${invoice.invoiceNumber || ''}`,
+                          text: waPayload.message,
+                          fallbackHref: waPayload.whatsappHref,
+                          channelLabel: 'WhatsApp',
+                          format: 'png',
                         })
                       }
-                      className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 rounded-md transition-colors cursor-pointer"
+                      className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CC] dark:border-[#2B4038] text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] disabled:opacity-40 cursor-pointer"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                      Send via WhatsApp + PDF
+                      Share card (.png)
                     </button>
-                  ) : (
                     <button
                       type="button"
-                      onClick={onOpenIntegrations}
-                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] transition-colors cursor-pointer"
+                      onClick={() => void copyText(waPayload.message, 'wa')}
+                      className="min-h-[34px] inline-flex items-center gap-1 px-2 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                      Set up WhatsApp Delivery
+                      {copiedState === 'wa' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          Copy text
+                        </>
+                      )}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isExportingPdf}
-                    onClick={() =>
-                      void onShareAttachmentToChannel({
-                        title: `Invoice ${invoice.invoiceNumber || ''}`,
-                        text: waPayload.message,
-                        fallbackHref: waPayload.whatsappHref,
-                        channelLabel: 'WhatsApp',
-                        format: 'pdf',
-                      })
-                    }
-                    className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
-                  >
-                    Open manually (PDF)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isExportingPdf}
-                    onClick={() =>
-                      void onShareAttachmentToChannel({
-                        title: `Invoice ${invoice.invoiceNumber || ''}`,
-                        text: waPayload.message,
-                        fallbackHref: waPayload.whatsappHref,
-                        channelLabel: 'WhatsApp',
-                        format: 'png',
-                      })
-                    }
-                    className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
-                  >
-                    Share image (.png)
-                  </button>
+                    {!automationCapabilities.whatsappCloudConfigured && (
+                      <button
+                        type="button"
+                        onClick={onOpenIntegrations}
+                        className="text-[11px] text-[#5C6761] dark:text-[#9CA9A3] hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] underline underline-offset-2 cursor-pointer"
+                      >
+                        Messaging setup
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Normal Messages (SMS / iMessage) actions */}
+                <div className="pt-3 border-t border-zinc-200/70 dark:border-[#20302A] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#0F3D34] dark:text-[#34D399]">
+                      Messages (SMS / iMessage)
+                    </span>
+                    <span className="text-[11px] text-[#6F7A74] dark:text-[#72807A]">
+                      Works directly with Android Messages &amp; iMessage
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={isExportingPdf}
+                      onClick={() =>
+                        void onShareAttachmentToChannel({
+                          title: `Invoice ${invoice.invoiceNumber || ''}`,
+                          text: smsPayload.message,
+                          fallbackHref: smsPayload.smsHref,
+                          channelLabel: 'Messages',
+                          format: 'pdf',
+                        })
+                      }
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg bg-[#0F3D34] dark:bg-[#34D399] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] text-[#F7F5EF] dark:text-[#06130F] disabled:opacity-40 transition-colors cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                      Send via Messages + PDF
+                    </button>
+                    <a
+                      href={smsPayload.smsHref}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CC] dark:border-[#2B4038] bg-white dark:bg-[#182621] text-[#2E3834] dark:text-[#E5EBE7] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#20302A] transition-colors"
+                    >
+                      Open SMS text
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(smsPayload.message, 'sms')}
+                      className="min-h-[34px] inline-flex items-center gap-1 px-2 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                    >
+                      {copiedState === 'sms' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          Copy SMS
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2920,6 +2961,8 @@ export function GuidedInvoiceWizard({
             </div>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </div>
   );

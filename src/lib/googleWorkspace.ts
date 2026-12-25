@@ -45,6 +45,33 @@ function sanitizeHeaderText(val: string): string {
   return String(val || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
+export function encodeRfc2047Utf8Header(val: string): string {
+  const clean = sanitizeHeaderText(val);
+  if (!clean) return '';
+  // eslint-disable-next-line no-control-regex
+  if (!/[^\x20-\x7E]/.test(clean)) {
+    return clean;
+  }
+  const utf8Bytes = new TextEncoder().encode(clean);
+  const words: string[] = [];
+  // Split by UTF-8 byte boundaries <= 45 bytes (~60 Base64 chars) so each encoded-word stays <= 75 chars (RFC 2047)
+  let chunkBytes: number[] = [];
+  for (const ch of clean) {
+    const chBytes = new TextEncoder().encode(ch);
+    if (chunkBytes.length + chBytes.length > 42 && chunkBytes.length > 0) {
+      words.push(`=?UTF-8?B?${encodeUint8ArrayToBase64(new Uint8Array(chunkBytes))}?=`);
+      chunkBytes = [];
+    }
+    for (let i = 0; i < chBytes.length; i += 1) {
+      chunkBytes.push(chBytes[i]);
+    }
+  }
+  if (chunkBytes.length > 0 || utf8Bytes.length === 0) {
+    words.push(`=?UTF-8?B?${encodeUint8ArrayToBase64(new Uint8Array(chunkBytes))}?=`);
+  }
+  return words.join(' ');
+}
+
 function sanitizeFilenameForHeader(val: string): string {
   return String(val || 'invoice.pdf').replace(/["\r\n\\/]+/g, '_');
 }
@@ -62,8 +89,8 @@ export function buildMimeMessageWithPdf(params: {
   const boundary = `settled_boundary_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 8)}`;
-  const safeTo = sanitizeHeaderText(params.to);
-  const safeSubject = sanitizeHeaderText(params.subject);
+  const safeTo = encodeRfc2047Utf8Header(params.to);
+  const safeSubject = encodeRfc2047Utf8Header(params.subject);
   const safeFilename = sanitizeFilenameForHeader(params.pdfFilename);
   const bodyBase64 = wrapBase64(
     encodeUint8ArrayToBase64(new TextEncoder().encode(params.body || ''))

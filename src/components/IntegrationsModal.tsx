@@ -405,6 +405,9 @@ export function IntegrationsModal({
                 <strong>Gmail direct PDF send:</strong> Ready right now with 1-click Google sign-in.
               </p>
               <p>
+                <strong>Messages (SMS / iMessage) &amp; WhatsApp Share:</strong> Ready now from your phone or desktop.
+              </p>
+              <p>
                 <strong>Background email (when app is closed):</strong>{' '}
                 {backgroundEmailReady ? 'Active' : 'Waiting for site owner activation'}.
               </p>

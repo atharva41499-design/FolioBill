@@ -171,6 +171,41 @@ export function hasMeaningfulDraftContent(invoice: InvoiceData): boolean {
   );
 }
 
+export function buildCanonicalDraftSnapshot(invoice: InvoiceData): string {
+  const { updatedAt: _updatedAt, exportedAt: _exportedAt, ...rest } = invoice;
+  void _updatedAt;
+  void _exportedAt;
+  return JSON.stringify(rest);
+}
+
+export function areInvoicesDraftEquivalent(
+  a: InvoiceData,
+  b: InvoiceData
+): boolean {
+  return buildCanonicalDraftSnapshot(a) === buildCanonicalDraftSnapshot(b);
+}
+
+export function isInvoiceDirtyComparedToSaved(
+  invoice: InvoiceData,
+  savedInvoices: InvoiceData[],
+  baseline?: InvoiceData | null
+): boolean {
+  if (isSampleInvoiceId(invoice.id)) {
+    return baseline ? !areInvoicesDraftEquivalent(invoice, baseline) : false;
+  }
+  const savedMatch = savedInvoices.find((item) => item.id === invoice.id);
+  if (savedMatch) {
+    if (baseline && areInvoicesDraftEquivalent(invoice, baseline)) {
+      return false;
+    }
+    return !areInvoicesDraftEquivalent(invoice, savedMatch);
+  }
+  if (baseline && areInvoicesDraftEquivalent(invoice, baseline)) {
+    return false;
+  }
+  return hasMeaningfulDraftContent(invoice);
+}
+
 const VALID_CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'SGD'] as const;
 const VALID_TEMPLATES = [
   'editorial',

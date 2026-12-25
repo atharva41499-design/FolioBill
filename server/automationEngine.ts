@@ -118,6 +118,15 @@ export function clampText(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
+export function sanitizeEmailSubject(value: unknown): string {
+  return clampText(value, 240)
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/₹\s*/g, 'Rs. ')
+    .replace(/[—–]/g, '-')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function validateEmailAddress(raw: unknown): string {
   const email = clampText(raw, 200);
   if (
@@ -303,7 +312,7 @@ export async function sendEmailPdfViaResend(
   }
 
   const safeTo = validateEmailAddress(params.to);
-  const safeSubject = clampText(params.subject, 240) || 'Invoice';
+  const safeSubject = sanitizeEmailSubject(params.subject) || 'Invoice';
   const safeBody = clampText(params.body, 10000) || 'Please find attached your invoice PDF.';
   const safeFilename = sanitizePdfFilename(params.pdfFilename);
   const safeReplyTo = params.replyTo
@@ -677,7 +686,7 @@ export function createAutomationJobStore(storePath = DEFAULT_STORE_PATH) {
         clientLabel: clampText(item.clientLabel, 120) || 'Client',
         channel,
         recipient,
-        subject: clampText(item.subject, 240) || 'Invoice Payment Reminder',
+        subject: sanitizeEmailSubject(item.subject) || 'Invoice Payment Reminder',
         body: clampText(item.body, 10000),
         pdfFilename: sanitizePdfFilename(item.pdfFilename),
         pdfBase64: cleanBase64,
