@@ -30,6 +30,7 @@ import {
 } from './components/SavedInvoicesPanel';
 import { SettledWelcomeScreen } from './components/SettledWelcomeScreen';
 import { SignInModal } from './components/SignInModal';
+import { StatementExportModal } from './components/StatementExportModal';
 import { TemplatesGallery } from './components/TemplatesGallery';
 import { WorkspaceConfirmDialog } from './components/WorkspaceConfirmDialog';
 import { WorkspaceShell } from './components/WorkspaceShell';
@@ -324,6 +325,10 @@ export default function App() {
   const [paymentModalInvoiceId, setPaymentModalInvoiceId] = useState<
     string | null
   >(null);
+  const [statementModalState, setStatementModalState] = useState<{
+    open: boolean;
+    clientKey: string;
+  }>({ open: false, clientKey: 'all' });
   const [justSaved, setJustSaved] = useState(false);
   const [mobileBuilderPane, setMobileBuilderPane] = useState<'editor' | 'preview'>(
     'editor'
@@ -3569,6 +3574,7 @@ export default function App() {
               onLoadInvoice={handleLoadSavedInvoice}
               onOpenVault={() => setVaultModalOpen(true)}
               onOpenMessagingSetup={() => setIntegrationsModalOpen(true)}
+              onOpenStatements={() => setStatementModalState({ open: true, clientKey: 'all' })}
             />
           )}
 
@@ -3875,6 +3881,7 @@ export default function App() {
                 onOpenIntegrations={() => setIntegrationsModalOpen(true)}
                 onOpenFollowUps={() => setView('followups')}
                 onOpenPayments={(target) => setPaymentModalInvoiceId(target.id)}
+                onOpenStatements={() => setStatementModalState({ open: true, clientKey: 'all' })}
               />
             </div>
           )}
@@ -3885,6 +3892,9 @@ export default function App() {
                 invoices={savedInvoices}
                 onNewInvoiceForClient={handleNewInvoiceForClient}
                 onCreateBlank={handleCreateBlank}
+                onOpenStatements={(clientKey) =>
+                  setStatementModalState({ open: true, clientKey: clientKey || 'all' })
+                }
               />
             </div>
           )}
@@ -3984,6 +3994,15 @@ export default function App() {
         onUpdatePaymentLink={handleUpdatePaymentLink}
         onRecordPayment={handleRecordPayment}
         onDeletePayment={handleDeletePayment}
+      />
+
+      <StatementExportModal
+        open={statementModalState.open}
+        invoices={savedInvoices}
+        initialClientKey={statementModalState.clientKey}
+        businessName={savedSender.businessName || invoice.sender.businessName}
+        onClose={() => setStatementModalState((prev) => ({ ...prev, open: false }))}
+        onNotice={showToast}
       />
 
       <WorkspaceConfirmDialog

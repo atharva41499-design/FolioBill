@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  FileBarChart2,
   FilePlus2,
   LayoutGrid,
   Lock,
@@ -29,6 +30,7 @@ interface OverviewDashboardProps {
   onLoadInvoice: (invoice: InvoiceData) => void;
   onOpenVault: () => void;
   onOpenMessagingSetup: () => void;
+  onOpenStatements?: () => void;
 }
 
 export function OverviewDashboard({
@@ -42,6 +44,7 @@ export function OverviewDashboard({
   onLoadInvoice,
   onOpenVault,
   onOpenMessagingSetup,
+  onOpenStatements,
 }: OverviewDashboardProps) {
   const stats = useMemo(() => {
     const byCurrency: Record<
@@ -112,6 +115,16 @@ export function OverviewDashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenStatements && (
+            <button
+              type="button"
+              onClick={onOpenStatements}
+              className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Export Statement
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenMessagingSetup}

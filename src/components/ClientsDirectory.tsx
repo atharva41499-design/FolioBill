@@ -1,4 +1,4 @@
-import { FilePlus2, Mail, Phone, Search } from 'lucide-react';
+import { FileBarChart2, FilePlus2, Mail, Phone, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ClientDetails, CurrencyCode, InvoiceData } from '../types/invoice';
 import { calculateInvoiceTotalsFor, formatCurrency } from '../utils/invoiceMath';
@@ -7,6 +7,7 @@ interface ClientsDirectoryProps {
   invoices: InvoiceData[];
   onNewInvoiceForClient: (client: ClientDetails, currency: CurrencyCode) => void;
   onCreateBlank: () => void;
+  onOpenStatements?: (clientKey?: string) => void;
 }
 
 type SortKey = 'recent' | 'billed' | 'outstanding' | 'name';
@@ -26,6 +27,7 @@ export function ClientsDirectory({
   invoices,
   onNewInvoiceForClient,
   onCreateBlank,
+  onOpenStatements,
 }: ClientsDirectoryProps) {
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('recent');
@@ -99,7 +101,17 @@ export function ClientsDirectory({
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenStatements && (
+            <button
+              type="button"
+              onClick={() => onOpenStatements('all')}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#111B18] border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] rounded-md cursor-pointer"
+            >
+              <FileBarChart2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Export Statement
+            </button>
+          )}
           <label htmlFor="clients-sort" className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
             Sort by
           </label>
@@ -112,7 +124,7 @@ export function ClientsDirectory({
             <option value="recent">Most Recent</option>
             <option value="billed">Total Billed</option>
             <option value="outstanding">Outstanding</option>
-            <option value="name">Name (A–Z)</option>
+            <option value="name">Name (A-Z)</option>
           </select>
         </div>
       </div>
@@ -202,14 +214,26 @@ export function ClientsDirectory({
                         : 'Settled'}
                     </td>
                     <td className="py-3.5 px-5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onNewInvoiceForClient(entry.client, entry.currency)}
-                        className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#0F3D34] hover:text-[#F7F5EF] dark:hover:bg-[#34D399] dark:hover:text-[#06130F] transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <FilePlus2 className="w-3 h-3" aria-hidden="true" />
-                        New Invoice
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {onOpenStatements && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenStatements(entry.key)}
+                            className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#C9D3CE] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <FileBarChart2 className="w-3 h-3" aria-hidden="true" />
+                            Statement
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onNewInvoiceForClient(entry.client, entry.currency)}
+                          className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#0F3D34] hover:text-[#F7F5EF] dark:hover:bg-[#34D399] dark:hover:text-[#06130F] transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <FilePlus2 className="w-3 h-3" aria-hidden="true" />
+                          New Invoice
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

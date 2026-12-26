@@ -102,6 +102,7 @@ interface SavedInvoicesPanelProps {
   onOpenIntegrations: () => void;
   onOpenFollowUps?: () => void;
   onOpenPayments?: (invoice: InvoiceData) => void;
+  onOpenStatements?: () => void;
 }
 
 type FilterTab = 'all' | 'draft' | 'sent' | 'overdue' | 'paid';
@@ -226,6 +227,7 @@ export function SavedInvoicesPanel({
   onCreateBlank,
   onOpenFollowUps,
   onOpenPayments,
+  onOpenStatements,
 }: SavedInvoicesPanelProps) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterTab>('all');
@@ -489,6 +491,16 @@ export function SavedInvoicesPanel({
             >
               <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
               Sign in to sync
+            </button>
+          )}
+          {onOpenStatements && (
+            <button
+              type="button"
+              onClick={onOpenStatements}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F3D34] dark:text-[#34D399] bg-white dark:bg-[#111B18] border border-[#C9C4B4] dark:border-[#2B4038] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] rounded-lg cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Export Statement
             </button>
           )}
           <button
