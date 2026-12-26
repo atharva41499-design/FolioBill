@@ -35,6 +35,7 @@ import { TemplatesGallery } from './components/TemplatesGallery';
 import { WorkspaceConfirmDialog } from './components/WorkspaceConfirmDialog';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { useAuth } from './context/AuthContext';
+import { useLanguage } from './context/LanguageContext';
 import {
   EMPTY_BANK_DETAILS,
   EMPTY_SENDER_PROFILE,
@@ -258,6 +259,7 @@ export default function App() {
     clearWorkspaceAccessToken,
     signOutUser,
   } = useAuth();
+  const { language } = useLanguage();
 
   // Purge legacy unscoped keys once so stale default/sample data cannot persist across logins or guest sessions
   useState(() => {
@@ -1606,7 +1608,8 @@ export default function App() {
           const emailPayload = buildEmailDispatchPayload(
             targetInvoice,
             calculateInvoiceTotalsFor(targetInvoice),
-            contacts.primaryEmail
+            contacts.primaryEmail,
+            language
           );
           if (
             automationConfig.preferredEmailEngine === 'email-api' &&
@@ -1816,9 +1819,11 @@ export default function App() {
         savedInvoices,
         automationConfig,
         dispatchLogs,
-        defaultCountryCode
+        defaultCountryCode,
+        undefined,
+        language
       ),
-    [automationConfig, defaultCountryCode, dispatchLogs, savedInvoices]
+    [automationConfig, defaultCountryCode, dispatchLogs, language, savedInvoices]
   );
 
   const handleSendGmailWithAttachment = async (
@@ -2147,7 +2152,8 @@ export default function App() {
         const payloads = buildOpenInvoiceReminderPayloads(
           inv,
           defaultCountryCode,
-          customNote
+          customNote,
+          language
         );
         const canEmail = Boolean(wantsEmail && payloads.recipientEmail);
         const canWa = Boolean(
@@ -2392,7 +2398,9 @@ export default function App() {
       targetInvoices,
       automationConfig,
       dispatchLogs,
-      defaultCountryCode
+      defaultCountryCode,
+      new Date(),
+      language
     );
     if (plans.length === 0) {
       showToast('No open invoices with valid due dates and contacts to schedule.');
@@ -2543,7 +2551,8 @@ export default function App() {
     const resolved = resolveFollowUpMessages(
       targetInv,
       automationConfig,
-      defaultCountryCode
+      defaultCountryCode,
+      language
     );
     const recipient =
       channel === 'email-api'
@@ -2705,12 +2714,14 @@ export default function App() {
     const resolved = resolveFollowUpMessages(
       targetInv,
       effectiveConfig,
-      defaultCountryCode
+      defaultCountryCode,
+      language
     );
     const payloads = buildOpenInvoiceReminderPayloads(
       targetInv,
       defaultCountryCode,
-      customNote
+      customNote,
+      language
     );
     if (channel === 'gmail-pdf') {
       await handleSendGmailWithAttachment(

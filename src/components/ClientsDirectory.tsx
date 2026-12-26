@@ -97,7 +97,7 @@ export function ClientsDirectory({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search clients by name, email, or phone..."
-            className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] placeholder:text-[#6F7A74] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+            className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] placeholder:text-[#65706A] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
           />
         </div>
 
@@ -106,20 +106,20 @@ export function ClientsDirectory({
             <button
               type="button"
               onClick={() => onOpenStatements('all')}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#111B18] border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] rounded-md cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#111B18] border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] rounded-md whitespace-nowrap cursor-pointer"
             >
-              <FileBarChart2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <FileBarChart2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Export Statement
             </button>
           )}
-          <label htmlFor="clients-sort" className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
+          <label htmlFor="clients-sort" className="text-xs text-[#5C6761] dark:text-[#9CA9A3] whitespace-nowrap">
             Sort by
           </label>
           <select
             id="clients-sort"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortKey)}
-            className="min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+            className="min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#0F3D34] dark:text-[#F2F4F1] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
           >
             <option value="recent">Most Recent</option>
             <option value="billed">Total Billed</option>

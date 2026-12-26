@@ -15,6 +15,7 @@ import type {
   AutomationCapabilities,
   AutomationConfig,
 } from '../types/invoice';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface IntegrationsModalProps {
   open: boolean;
@@ -352,6 +353,10 @@ export function IntegrationsModal({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="pt-2 border-t border-[#EBE7DC] dark:border-[#20302A]">
+              <LanguageSwitcher variant="inline" />
             </div>
           </section>
 

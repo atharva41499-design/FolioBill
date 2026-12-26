@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-serif: "Fraunces", ui-serif, Georgia, Cambria, serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Kannada", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Oriya", "Noto Sans Gujarati", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: "Fraunces", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Kannada", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Oriya", "Noto Sans Gujarati", ui-serif, Georgia, Cambria, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-alabaster: #F3F0E8;
@@ -25,10 +25,14 @@
   --border-hairline: #DDD9CC;
   --ink-primary: #141917;
   --ink-secondary: #49544F;
-  --ink-muted: #6F7A74;
+  --ink-muted: #65706A;
   --brand-primary: #0F3D34;
   --brand-hover: #165246;
   --brand-brass: #B48232;
+  --focus-ring: rgba(15, 61, 52, 0.85);
+  --shadow-tint-sm: 0 2px 8px -2px rgba(15, 61, 52, 0.08), 0 1px 2px rgba(15, 61, 52, 0.05);
+  --shadow-tint-md: 0 14px 32px -14px rgba(15, 61, 52, 0.24), 0 4px 10px -4px rgba(15, 61, 52, 0.08);
+  --shadow-tint-lg: 0 28px 64px -28px rgba(15, 61, 52, 0.38), 0 8px 20px -8px rgba(15, 61, 52, 0.14);
 }
 
 .dark {
@@ -37,11 +41,15 @@
   --surface-subtle: #182621;
   --border-hairline: #20302A;
   --ink-primary: #F2F4F1;
-  --ink-secondary: #9CA9A3;
-  --ink-muted: #72807A;
+  --ink-secondary: #A3B0AA;
+  --ink-muted: #7C8A84;
   --brand-primary: #34D399;
   --brand-hover: #6EE7B7;
   --brand-brass: #D8A857;
+  --focus-ring: rgba(52, 211, 153, 0.9);
+  --shadow-tint-sm: 0 2px 8px -2px rgba(4, 12, 9, 0.45), 0 1px 2px rgba(4, 12, 9, 0.35);
+  --shadow-tint-md: 0 16px 36px -14px rgba(3, 10, 8, 0.65), 0 4px 12px -4px rgba(52, 211, 153, 0.08);
+  --shadow-tint-lg: 0 30px 70px -24px rgba(2, 8, 6, 0.8), 0 10px 24px -10px rgba(52, 211, 153, 0.1);
 }
 
 @layer base {
@@ -51,12 +59,22 @@
     -moz-osx-font-smoothing: grayscale;
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
+    /* Nothing scrolls sideways while preserving position: sticky */
+    overflow-x: clip;
   }
 
-  body {
+  body,
+  #root {
     font-family: var(--font-sans);
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
+    overflow-x: clip;
+  }
+
+  /* Keep the focus ring visible for keyboard navigation across every control */
+  :is(button, a, input, select, textarea, [role="button"], [role="tab"]):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 }
 
@@ -167,6 +185,113 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Slashed zeros for invoice numbers, UPI refs, dates, and code */
+.font-mono {
+  font-variant-numeric: slashed-zero tabular-nums;
+}
+
+/* Hanging opening quotation marks so text aligns on one clean vertical edge */
+.hanging-quote {
+  text-indent: -0.42em;
+}
+
+/* Highlights stick out slightly past character edges cleanly */
+.highlight-bleed {
+  padding-inline: 0.28em;
+  margin-inline: -0.06em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Fade overlapping elements as one composite group without bleed-through */
+.overlap-fade-group {
+  isolation: isolate;
+}
+
+/* Hue-tinted spruce shadows instead of harsh neutral black */
+.shadow-tint-sm {
+  box-shadow: var(--shadow-tint-sm);
+}
+
+.shadow-tint-md {
+  box-shadow: var(--shadow-tint-md);
+}
+
+.shadow-tint-lg {
+  box-shadow: var(--shadow-tint-lg);
+}
+
+/* True multi-stop eased gradients to prevent hard linear banding over photos */
+.scrim-photo-deep {
+  background: linear-gradient(
+    to top,
+    rgba(9, 26, 22, 0.94) 0%,
+    rgba(9, 26, 22, 0.86) 19%,
+    rgba(9, 26, 22, 0.72) 34%,
+    rgba(9, 26, 22, 0.54) 47%,
+    rgba(9, 26, 22, 0.36) 58%,
+    rgba(9, 26, 22, 0.18) 72%,
+    rgba(9, 26, 22, 0.06) 85%,
+    rgba(9, 26, 22, 0) 100%
+  );
+}
+
+.scrim-photo-soft {
+  background: linear-gradient(
+    to top,
+    rgba(9, 26, 22, 0.86) 0%,
+    rgba(9, 26, 22, 0.72) 22%,
+    rgba(9, 26, 22, 0.5) 42%,
+    rgba(9, 26, 22, 0.26) 62%,
+    rgba(9, 26, 22, 0.08) 82%,
+    rgba(9, 26, 22, 0) 100%
+  );
+}
+
+.scrim-sheet-light {
+  background: linear-gradient(
+    to top,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.82) 24%,
+    rgba(255, 255, 255, 0.54) 48%,
+    rgba(255, 255, 255, 0.22) 72%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.scrim-sheet-dark {
+  background: linear-gradient(
+    to top,
+    rgba(9, 11, 16, 0.96) 0%,
+    rgba(9, 11, 16, 0.82) 24%,
+    rgba(9, 11, 16, 0.54) 48%,
+    rgba(9, 11, 16, 0.22) 72%,
+    rgba(9, 11, 16, 0) 100%
+  );
+}
+
+.scrim-thumb-edge {
+  background: linear-gradient(
+    to top,
+    rgba(235, 231, 220, 0.94) 0%,
+    rgba(235, 231, 220, 0.72) 28%,
+    rgba(235, 231, 220, 0.36) 56%,
+    rgba(235, 231, 220, 0.09) 82%,
+    rgba(235, 231, 220, 0) 100%
+  );
+}
+
+.dark .scrim-thumb-edge {
+  background: linear-gradient(
+    to top,
+    rgba(10, 17, 15, 0.94) 0%,
+    rgba(10, 17, 15, 0.72) 28%,
+    rgba(10, 17, 15, 0.36) 56%,
+    rgba(10, 17, 15, 0.09) 82%,
+    rgba(10, 17, 15, 0) 100%
+  );
 }
 
 /* Subtle fine editorial paper grain overlay */

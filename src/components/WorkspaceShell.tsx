@@ -29,8 +29,10 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useLanguage } from '../context/LanguageContext';
 import type { ThemeMode, WorkspaceView } from '../types/invoice';
 import { DropdownMenu, type DropdownOption } from './DropdownMenu';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface WorkspaceShellProps {
   view: WorkspaceView;
@@ -116,8 +118,18 @@ export function WorkspaceShell({
   onSignOut,
   children,
 }: WorkspaceShellProps) {
+  const { t } = useLanguage();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const viewTitles: Record<WorkspaceView, { title: string; subtitle: string }> = {
+    overview: { title: t.views.overviewTitle, subtitle: t.views.overviewSub },
+    builder: { title: t.views.builderTitle, subtitle: t.views.builderSub },
+    saved: { title: t.views.savedTitle, subtitle: t.views.savedSub },
+    clients: { title: t.views.clientsTitle, subtitle: t.views.clientsSub },
+    templates: { title: t.views.templatesTitle, subtitle: t.views.templatesSub },
+    followups: { title: t.views.followupsTitle, subtitle: t.views.followupsSub },
+  };
 
   const primaryNav: Array<{
     id: WorkspaceView;
@@ -125,17 +137,17 @@ export function WorkspaceShell({
     icon: ReactNode;
     count?: number;
   }> = [
-    { id: 'overview', label: 'Overview', icon: <Home className="w-4 h-4" aria-hidden="true" /> },
-    { id: 'builder', label: 'Invoice Studio', icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
+    { id: 'overview', label: t.nav.overview, icon: <Home className="w-4 h-4" aria-hidden="true" /> },
+    { id: 'builder', label: t.nav.builder, icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
     {
       id: 'saved',
-      label: 'Saved Invoices',
+      label: t.nav.saved,
       icon: <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />,
       count: savedCount > 0 ? savedCount : undefined,
     },
     {
       id: 'clients',
-      label: 'Clients',
+      label: t.nav.clients,
       icon: <Users className="w-4 h-4" aria-hidden="true" />,
       count: clientCount > 0 ? clientCount : undefined,
     },
@@ -150,13 +162,13 @@ export function WorkspaceShell({
   }> = [
     {
       id: 'templates',
-      label: 'Templates',
+      label: t.nav.templates,
       icon: <LayoutGrid className="w-4 h-4" aria-hidden="true" />,
       count: 24,
     },
     {
       id: 'followups',
-      label: 'Follow-ups',
+      label: t.nav.followups,
       icon: <Send className="w-4 h-4" aria-hidden="true" />,
       count: dueCount > 0 ? dueCount : undefined,
       highlightCount: dueCount > 0,
@@ -237,21 +249,21 @@ export function WorkspaceShell({
     ? [
         {
           id: 'vault',
-          label: `Bank Vault (${vaultCount})`,
+          label: `${t.nav.bankVault} (${vaultCount})`,
           description: 'Manage saved bank & UPI profiles',
           icon: <Lock className="w-4 h-4" aria-hidden="true" />,
           onSelect: onOpenVault,
         },
         {
           id: 'messaging',
-          label: 'Email, WhatsApp & SMS Setup',
+          label: t.nav.messagingSetup,
           description: 'Reply-to email, WhatsApp, SMS & cadence',
           icon: <MessageSquare className="w-4 h-4" aria-hidden="true" />,
           onSelect: onOpenMessagingSetup,
         },
         {
           id: 'theme',
-          label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+          label: theme === 'dark' ? t.nav.lightMode : t.nav.darkMode,
           icon:
             theme === 'dark' ? (
               <Sun className="w-4 h-4" aria-hidden="true" />
@@ -263,7 +275,7 @@ export function WorkspaceShell({
         },
         {
           id: 'signout',
-          label: 'Sign out',
+          label: t.nav.signOut,
           icon: <LogOut className="w-4 h-4" aria-hidden="true" />,
           danger: true,
           dividerBefore: true,
@@ -395,7 +407,7 @@ export function WorkspaceShell({
             className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-xs font-semibold hover:bg-[#165246] dark:hover:bg-[#6EE7B7] transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>New Invoice</span>
+            <span>{t.nav.newInvoice}</span>
           </button>
         )}
       </div>
@@ -405,7 +417,7 @@ export function WorkspaceShell({
         <div className="space-y-0.5">
           {!isCollapsed && (
             <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[#6F7A74] dark:text-[#72807A]">
-              Workspace
+              {t.nav.workspaceGroup}
             </p>
           )}
           {primaryNav.map((item) => {
@@ -452,7 +464,7 @@ export function WorkspaceShell({
         <div className="space-y-0.5">
           {!isCollapsed && (
             <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[#6F7A74] dark:text-[#72807A]">
-              Studio &amp; Automation
+              {t.nav.studioGroup}
             </p>
           )}
           {toolsNav.map((item) => {
@@ -514,7 +526,7 @@ export function WorkspaceShell({
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-              {!isCollapsed && <span className="truncate">Bank Vault</span>}
+              {!isCollapsed && <span className="truncate">{t.nav.bankVault}</span>}
             </span>
             {!isCollapsed && vaultCount > 0 && (
               <span className="font-mono text-[11px] tabular-nums text-[#6F7A74] dark:text-[#72807A]">
@@ -527,24 +539,26 @@ export function WorkspaceShell({
 
       {/* Bottom Utility Rail */}
       <div className="p-2.5 border-t border-[#DDD9CC] dark:border-[#20302A] space-y-1 shrink-0">
+        <LanguageSwitcher variant="sidebar" collapsed={isCollapsed} align="left" />
+
         <button
           type="button"
           onClick={() => {
             onOpenMessagingSetup();
             setMobileMenuOpen(false);
           }}
-          title={isCollapsed ? 'Email, WhatsApp & SMS Setup' : undefined}
+          title={isCollapsed ? t.nav.messagingSetup : undefined}
           className={`w-full min-h-[36px] flex items-center ${
             isCollapsed ? 'justify-center px-2' : 'justify-between px-2.5'
           } rounded-md text-xs font-medium text-[#3F4A45] dark:text-[#9CA9A3] hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors cursor-pointer`}
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {!isCollapsed && <span className="truncate">Messaging Setup</span>}
+            {!isCollapsed && <span className="truncate">{t.nav.messagingSetup}</span>}
           </span>
           {!isCollapsed && (
             <span className="text-[11px] text-[#6F7A74] dark:text-[#72807A]">
-              {messagingConnected ? 'On' : 'Setup'}
+              {messagingConnected ? t.nav.onLabel : t.nav.setupLabel}
             </span>
           )}
         </button>
@@ -552,7 +566,7 @@ export function WorkspaceShell({
         <button
           type="button"
           onClick={onToggleTheme}
-          title={isCollapsed ? (theme === 'dark' ? 'Light mode' : 'Dark mode') : undefined}
+          title={isCollapsed ? (theme === 'dark' ? t.nav.lightMode : t.nav.darkMode) : undefined}
           className={`w-full min-h-[36px] flex items-center ${
             isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-2.5'
           } rounded-md text-xs font-medium text-[#3F4A45] dark:text-[#9CA9A3] hover:bg-white/60 dark:hover:bg-[#182621]/60 hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors cursor-pointer`}
@@ -562,13 +576,13 @@ export function WorkspaceShell({
           ) : (
             <Moon className="w-4 h-4 shrink-0" aria-hidden="true" />
           )}
-          {!isCollapsed && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
+          {!isCollapsed && <span>{theme === 'dark' ? t.nav.lightMode : t.nav.darkMode}</span>}
         </button>
       </div>
     </div>
   );
 
-  const meta = VIEW_TITLES[view];
+  const meta = viewTitles[view] || VIEW_TITLES[view];
 
   return (
     <div id="top" className="min-h-screen flex bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1]">
@@ -588,7 +602,7 @@ export function WorkspaceShell({
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="w-[264px] max-w-[85vw] h-full shadow-2xl drawer-enter"
+            className="w-[264px] max-w-[85vw] h-full shadow-tint-lg drawer-enter"
             onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarContent(false, true)}
@@ -619,18 +633,21 @@ export function WorkspaceShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Language Switcher */}
+            <LanguageSwitcher variant="header" align="right" />
+
             {/* + New Dropdown */}
             <DropdownMenu
               ariaLabel="Create new invoice options"
               options={newInvoiceOptions}
               align="right"
               widthClass="w-60"
-              triggerClassName="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] transition-colors cursor-pointer whitespace-nowrap"
+              triggerClassName="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] transition-colors cursor-pointer whitespace-nowrap"
               trigger={
                 <>
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">New</span>
+                  <span className="hidden sm:inline">{t.nav.newShort}</span>
                   <ChevronDown className="w-3 h-3 opacity-65" aria-hidden="true" />
                 </>
               }
@@ -660,7 +677,7 @@ export function WorkspaceShell({
                   ) : (
                     <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  <span>{justSaved ? 'Saved' : 'Save Invoice'}</span>
+                  <span>{justSaved ? t.nav.savedDone : t.nav.saveInvoice}</span>
                 </motion.span>
               </AnimatePresence>
             </button>
@@ -676,7 +693,7 @@ export function WorkspaceShell({
                 <>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">
-                    {isExportingPdf ? 'Exporting...' : 'Export'}
+                    {isExportingPdf ? t.nav.exporting : t.nav.exportShort}
                   </span>
                   <ChevronDown className="w-3 h-3 opacity-65" aria-hidden="true" />
                 </>
@@ -719,10 +736,10 @@ export function WorkspaceShell({
       >
         {(
           [
-            { id: 'overview' as const, label: 'Home', icon: <Home className="w-4 h-4" aria-hidden="true" /> },
-            { id: 'builder' as const, label: 'Studio', icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
-            { id: 'saved' as const, label: 'Bills', icon: <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> },
-            { id: 'templates' as const, label: 'Styles', icon: <LayoutGrid className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'overview' as const, label: t.nav.mobileHome, icon: <Home className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'builder' as const, label: t.nav.mobileStudio, icon: <FileText className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'saved' as const, label: t.nav.mobileBills, icon: <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> },
+            { id: 'templates' as const, label: t.nav.mobileStyles, icon: <LayoutGrid className="w-4 h-4" aria-hidden="true" /> },
           ]
         ).map((tab) => {
           const active = view === tab.id;
@@ -771,7 +788,7 @@ export function WorkspaceShell({
           )}
           <Send className="w-4 h-4" aria-hidden="true" />
           <span className="text-[10px] leading-none whitespace-nowrap">
-            {dueCount > 0 ? `Chase (${dueCount})` : 'Follow-up'}
+            {dueCount > 0 ? `${t.nav.mobileChase} (${dueCount})` : t.nav.mobileFollowUp}
           </span>
         </button>
       </nav>

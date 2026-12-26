@@ -31,6 +31,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { TEMPLATE_OPTIONS } from '../data/presets';
 import { NumericInput } from './NumericInput';
+import { useLanguage } from '../context/LanguageContext';
 import type {
   AutomationCapabilities,
   AutomationConfig,
@@ -440,6 +441,7 @@ export function GuidedInvoiceWizard({
     invoice.discountValue > 0 || Boolean(invoice.notes.trim())
   );
 
+  const { language } = useLanguage();
   const detected = extractContactsFromInvoice(invoice, defaultCountryCode);
   const [recipientEmail, setRecipientEmail] = useState(detected.primaryEmail || '');
   const [recipientPhone, setRecipientPhone] = useState(
@@ -642,16 +644,23 @@ export function GuidedInvoiceWizard({
     recipientPhone,
     defaultCountryCode
   );
-  const emailPayload = buildEmailDispatchPayload(invoice, totals, recipientEmail);
+  const emailPayload = buildEmailDispatchPayload(
+    invoice,
+    totals,
+    recipientEmail,
+    language
+  );
   const waPayload = buildWhatsAppDispatchPayload(
     invoice,
     totals,
-    normalizedPhone?.e164Digits || ''
+    normalizedPhone?.e164Digits || '',
+    language
   );
   const smsPayload = buildSmsDispatchPayload(
     invoice,
     totals,
-    normalizedPhone?.e164Digits || ''
+    normalizedPhone?.e164Digits || '',
+    language
   );
 
   const copyText = async (text: string, kind: 'email' | 'wa' | 'sms') => {

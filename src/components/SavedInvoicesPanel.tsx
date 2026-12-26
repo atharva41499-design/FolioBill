@@ -816,7 +816,7 @@ export function SavedInvoicesPanel({
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 sm:flex-none sm:w-64">
               <Search
-                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#65706A] dark:text-[#7C8A84]"
                 aria-hidden="true"
               />
               <input
@@ -825,7 +825,7 @@ export function SavedInvoicesPanel({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search invoice, client, email..."
                 aria-label="Search saved invoices"
-                className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-zinc-50 dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] placeholder:text-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-400"
+                className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-[#F7F5EF] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#0F3D34] dark:text-[#F2F4F1] placeholder:text-[#65706A] dark:placeholder:text-[#7C8A84] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
               />
             </div>
 
@@ -833,7 +833,7 @@ export function SavedInvoicesPanel({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
               aria-label="Sort invoices"
-              className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium bg-zinc-50 dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#2E3834] dark:text-[#E5EBE7] focus:outline-none focus:border-zinc-900"
+              className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium bg-[#F7F5EF] dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg text-[#2E3834] dark:text-[#E5EBE7] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
             >
               <option value="newest">Sort: Newest</option>
               <option value="due">Sort: Due Soonest</option>

@@ -5,6 +5,8 @@ import type {
   InvoiceData,
   InvoiceTotals,
 } from '../types/invoice';
+import type { AppLanguage } from '../i18n/languages';
+import { getLocalizedMessageTemplates } from '../i18n/messages';
 import {
   calculateInvoiceTotalsFor,
   formatCurrency,
@@ -190,12 +192,18 @@ export interface EmailDispatchPayload {
 export function buildEmailDispatchPayload(
   invoice: InvoiceData,
   totals: InvoiceTotals,
-  recipientEmail: string
+  recipientEmail: string,
+  language: AppLanguage = 'en'
 ): EmailDispatchPayload {
+  const tpl = getLocalizedMessageTemplates(language);
   const senderLabel =
-    invoice.sender.businessName.trim() || invoice.bank.accountHolder.trim() || 'Our Studio';
+    invoice.sender.businessName.trim() ||
+    invoice.bank.accountHolder.trim() ||
+    tpl.defaultStudioLabel;
   const clientLabel =
-    invoice.client.name.trim() || invoice.client.company.trim() || 'there';
+    invoice.client.name.trim() ||
+    invoice.client.company.trim() ||
+    tpl.defaultClientLabel;
   const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
   const payableAmount = hasTds ? totals.netPayable : totals.total;
   const formattedTotal = formatCurrency(payableAmount, invoice.currency);
@@ -204,35 +212,33 @@ export function buildEmailDispatchPayload(
     invoice.currency
   );
   const tdsClause = hasTds
-    ? ` (net payable after ${invoice.tdsRate}% TDS on ${formatCurrency(
-        totals.total,
-        invoice.currency
-      )} gross)`
+    ? tpl.tdsClause(invoice.tdsRate, formatCurrency(totals.total, invoice.currency))
     : '';
   const invoiceTag = invoice.invoiceNumber.trim() || 'Invoice';
   const projectSuffix = invoice.projectTitle.trim()
-    ? ` for ${invoice.projectTitle.trim()}`
+    ? tpl.projectFor(invoice.projectTitle.trim())
     : '';
-  const duePart = invoice.dueDate ? ` (due ${invoice.dueDate})` : '';
+  const duePart = invoice.dueDate ? tpl.dueLabel(invoice.dueDate) : '';
+  const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
+  const paySection = safePayLink ? `\n${tpl.payOnlineLabel(safePayLink)}\n` : '';
+
+  const fill = (src: string, amountText: string) =>
+    src
+      .split('{{client}}').join(clientLabel)
+      .split('{{invoiceNumber}}').join(invoiceTag)
+      .split('{{businessName}}').join(senderLabel)
+      .split('{{amount}}').join(amountText)
+      .split('{{projectSuffix}}').join(projectSuffix)
+      .split('{{tdsClause}}').join(tdsClause)
+      .split('{{duePart}}').join(duePart)
+      .split('{{paySection}}').join(paySection);
 
   const subject = sanitizeEmailSubject(
-    `Invoice ${invoiceTag} from ${senderLabel} - ${formattedSubjectTotal}`
+    fill(tpl.dispatchEmailSubject, formattedSubjectTotal)
   );
-
-  const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
-  const bodyLines = [
-    `Hi ${clientLabel},`,
-    '',
-    `Please find attached Invoice ${invoiceTag}${projectSuffix} for ${formattedTotal}${tdsClause}${duePart}.`,
-    ...(safePayLink ? ['', `Pay securely online: ${safePayLink}`] : []),
-    '',
-    'Remittance details are included on the attached PDF invoice.',
-    '',
-    'Thank you,',
-    senderLabel,
-  ];
-
-  const body = bodyLines.join('\n');
+  const body = fill(tpl.dispatchEmailBody, formattedTotal)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   const to = recipientEmail.trim();
 
   const mailtoHref = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(
@@ -265,25 +271,42 @@ export interface WhatsAppDispatchPayload {
 export function buildWhatsAppDispatchPayload(
   invoice: InvoiceData,
   totals: InvoiceTotals,
-  phoneDigits: string
+  phoneDigits: string,
+  language: AppLanguage = 'en'
 ): WhatsAppDispatchPayload {
+  const tpl = getLocalizedMessageTemplates(language);
   const senderLabel =
-    invoice.sender.businessName.trim() || invoice.bank.accountHolder.trim() || 'Our Studio';
+    invoice.sender.businessName.trim() ||
+    invoice.bank.accountHolder.trim() ||
+    tpl.defaultStudioLabel;
   const clientLabel =
-    invoice.client.name.trim() || invoice.client.company.trim() || 'there';
+    invoice.client.name.trim() ||
+    invoice.client.company.trim() ||
+    tpl.defaultClientLabel;
   const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
   const payableAmount = hasTds ? totals.netPayable : totals.total;
   const formattedTotal = formatCurrency(payableAmount, invoice.currency);
-  const tdsClause = hasTds ? ` (net after ${invoice.tdsRate}% TDS)` : '';
+  const tdsShort = hasTds ? tpl.tdsShortClause(invoice.tdsRate) : '';
   const invoiceTag = invoice.invoiceNumber.trim() || 'Invoice';
-  const projectSuffix = invoice.projectTitle.trim()
+  const projectParen = invoice.projectTitle.trim()
     ? ` (${invoice.projectTitle.trim()})`
     : '';
-  const dueSuffix = invoice.dueDate ? ` Due ${invoice.dueDate}.` : '';
-
+  const dueSentence = invoice.dueDate ? ` ${tpl.dueLabel(invoice.dueDate).trim()}` : '';
   const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
-  const payClause = safePayLink ? ` Pay online: ${safePayLink}` : '';
-  const message = `Hi ${clientLabel}, sharing Invoice ${invoiceTag}${projectSuffix} from ${senderLabel} for ${formattedTotal}${tdsClause}.${dueSuffix}${payClause} Let me know once processed - thank you!`;
+  const payClause = safePayLink ? ` ${tpl.payOnlineLabel(safePayLink)}` : '';
+
+  const message = tpl.dispatchWhatsappBody
+    .split('{{client}}').join(clientLabel)
+    .split('{{invoiceNumber}}').join(invoiceTag)
+    .split('{{projectParen}}').join(projectParen)
+    .split('{{businessName}}').join(senderLabel)
+    .split('{{amount}}').join(formattedTotal)
+    .split('{{tdsShort}}').join(tdsShort)
+    .split('{{dueSentence}}').join(language === 'en' ? (invoice.dueDate ? ` Due ${invoice.dueDate}.` : '') : dueSentence)
+    .split('{{payClause}}').join(language === 'en' ? (safePayLink ? ` Pay online: ${safePayLink}` : '') : payClause)
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
   const cleanDigits = phoneDigits.replace(/\D/g, '');
   const whatsappHref = cleanDigits
     ? `https://wa.me/${cleanDigits}?text=${encodeURIComponent(message)}`
@@ -331,20 +354,36 @@ export function buildSmsHref(
 export function buildSmsDispatchPayload(
   invoice: InvoiceData,
   totals: InvoiceTotals,
-  phoneDigits: string
+  phoneDigits: string,
+  language: AppLanguage = 'en'
 ): SmsDispatchPayload {
+  const tpl = getLocalizedMessageTemplates(language);
   const senderLabel =
-    invoice.sender.businessName.trim() || invoice.bank.accountHolder.trim() || 'Our Studio';
+    invoice.sender.businessName.trim() ||
+    invoice.bank.accountHolder.trim() ||
+    tpl.defaultStudioLabel;
   const clientLabel =
-    invoice.client.name.trim() || invoice.client.company.trim() || 'there';
+    invoice.client.name.trim() ||
+    invoice.client.company.trim() ||
+    tpl.defaultClientLabel;
   const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
   const payableAmount = hasTds ? totals.netPayable : totals.total;
   const formattedTotal = formatCurrencyForEmailSubject(payableAmount, invoice.currency);
   const invoiceTag = invoice.invoiceNumber.trim() || 'Invoice';
-  const dueSuffix = invoice.dueDate ? ` (due ${invoice.dueDate})` : '';
+  const duePart = invoice.dueDate ? tpl.dueLabel(invoice.dueDate) : '';
   const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
-  const payClause = safePayLink ? ` Pay: ${safePayLink}` : '';
-  const message = `Hi ${clientLabel}, Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueSuffix}.${payClause} Sending PDF now.`;
+  const payShort = safePayLink ? ` ${language === 'en' ? `Pay: ${safePayLink}` : tpl.payOnlineLabel(safePayLink)}` : '';
+
+  const message = tpl.dispatchSmsBody
+    .split('{{client}}').join(clientLabel)
+    .split('{{invoiceNumber}}').join(invoiceTag)
+    .split('{{businessName}}').join(senderLabel)
+    .split('{{amount}}').join(formattedTotal)
+    .split('{{duePart}}').join(duePart)
+    .split('{{payShort}}').join(payShort)
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
   const cleanDigits = phoneDigits.replace(/\D/g, '');
   const smsHref = buildSmsHref(cleanDigits, message);
 
@@ -370,14 +409,20 @@ export interface OpenInvoiceReminderPayloads {
 export function buildOpenInvoiceReminderPayloads(
   invoice: InvoiceData,
   defaultCountryCode = '1',
-  customNote = ''
+  customNote = '',
+  language: AppLanguage = 'en'
 ): OpenInvoiceReminderPayloads {
+  const tpl = getLocalizedMessageTemplates(language);
   const totals = calculateInvoiceTotalsFor(invoice);
   const contacts = extractContactsFromInvoice(invoice, defaultCountryCode);
   const senderLabel =
-    invoice.sender.businessName.trim() || invoice.bank.accountHolder.trim() || 'Our Studio';
+    invoice.sender.businessName.trim() ||
+    invoice.bank.accountHolder.trim() ||
+    tpl.defaultStudioLabel;
   const clientLabel =
-    invoice.client.name.trim() || invoice.client.company.trim() || 'there';
+    invoice.client.name.trim() ||
+    invoice.client.company.trim() ||
+    tpl.defaultClientLabel;
   const hasTds = invoice.tdsEnabled && totals.tdsAmount > 0;
   const payableAmount = hasTds ? totals.netPayable : totals.total;
   const formattedTotal = formatCurrency(payableAmount, invoice.currency);
@@ -386,15 +431,41 @@ export function buildOpenInvoiceReminderPayloads(
     invoice.currency
   );
   const invoiceTag = invoice.invoiceNumber.trim() || 'Invoice';
-  const dueText = invoice.dueDate ? ` (due ${invoice.dueDate})` : '';
-  const noteSection = customNote.trim() ? `\n\n${customNote.trim()}` : '';
-
+  const dueDateVal = invoice.dueDate || 'on receipt';
+  const cleanNote = customNote.trim();
   const safePayLink = sanitizePaymentLinkUrl(invoice.paymentLink);
-  const paySection = safePayLink ? `\n\nPay online: ${safePayLink}` : '';
+
+  const fillReminder = (
+    src: string,
+    amountText: string,
+    includePayBlock: boolean
+  ) => {
+    const noteBlock = cleanNote ? `\n${cleanNote}\n` : '';
+    const noteInline = cleanNote ? ` ${cleanNote}` : '';
+    const out = src
+      .split('{{client}}').join(clientLabel)
+      .split('{{company}}').join(invoice.client.company.trim() || clientLabel)
+      .split('{{invoiceNumber}}').join(invoiceTag)
+      .split('{{businessName}}').join(senderLabel)
+      .split('{{amount}}').join(amountText)
+      .split('{{dueDate}}').join(dueDateVal)
+      .split('{{note}}').join(noteBlock)
+      .split('{{noteInline}}').join(noteInline);
+    if (!includePayBlock || !safePayLink) return out;
+    return `${out}\n\n${tpl.payOnlineLabel(safePayLink)}`;
+  };
+
   const subject = sanitizeEmailSubject(
-    `Friendly Reminder: Invoice ${invoiceTag} - ${formattedSubjectTotal}`
+    fillReminder(tpl.emailSubject, formattedSubjectTotal, false)
   );
-  const reminderText = `Hi ${clientLabel},\n\nFollowing up on open Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueText}.${noteSection}${paySection}\n\nPlease let us know if you need the PDF re-sent or have any questions.\n\nThank you,\n${senderLabel}`;
+  const emailRaw = fillReminder(tpl.emailBody, formattedTotal, false);
+  const reminderText = (
+    safePayLink
+      ? `${emailRaw}\n\n${tpl.payOnlineLabel(safePayLink)}`
+      : emailRaw
+  )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
   const to = contacts.primaryEmail || '';
   const emailHref = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(
@@ -404,17 +475,23 @@ export function buildOpenInvoiceReminderPayloads(
     to
   )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(reminderText)}`;
 
-  const waMessage = `Hi ${clientLabel}, quick follow-up on Invoice ${invoiceTag} from ${senderLabel} for ${formattedTotal}${dueText}.${
-    customNote.trim() ? ` ${customNote.trim()}` : ''
-  }${safePayLink ? ` Pay online: ${safePayLink}` : ''} Thank you!`;
+  const waBase = fillReminder(tpl.whatsappBody, formattedTotal, false);
+  const waMessage = `${waBase}${
+    safePayLink ? ` ${language === 'en' ? `Pay online: ${safePayLink}` : tpl.payOnlineLabel(safePayLink)}` : ''
+  }`
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   const digits = contacts.primaryPhone?.e164Digits || '';
   const whatsappHref = digits
     ? `https://wa.me/${digits}?text=${encodeURIComponent(waMessage)}`
     : `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
 
-  const smsMessage = `Hi ${clientLabel}, quick reminder on Invoice ${invoiceTag} for ${formattedSubjectTotal}${dueText} from ${senderLabel}.${
-    customNote.trim() ? ` ${customNote.trim()}` : ''
-  }${safePayLink ? ` Pay: ${safePayLink}` : ''}`;
+  const smsBase = fillReminder(tpl.smsBody, formattedSubjectTotal, false);
+  const smsMessage = `${smsBase}${
+    safePayLink ? ` ${language === 'en' ? `Pay: ${safePayLink}` : tpl.payOnlineLabel(safePayLink)}` : ''
+  }`
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   const smsHref = buildSmsHref(digits, smsMessage);
 
   return {

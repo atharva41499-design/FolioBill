@@ -15,6 +15,7 @@ import type {
   SavedPayoutProfile,
   WorkspaceView,
 } from '../types/invoice';
+import { useLanguage } from '../context/LanguageContext';
 import type { DueReminderCandidate } from '../utils/automation';
 import { calculateInvoiceTotalsFor, formatCurrency } from '../utils/invoiceMath';
 import { maskAccountNumber } from '../utils/masking';
@@ -46,6 +47,7 @@ export function OverviewDashboard({
   onOpenMessagingSetup,
   onOpenStatements,
 }: OverviewDashboardProps) {
+  const { t } = useLanguage();
   const stats = useMemo(() => {
     const byCurrency: Record<
       string,
@@ -107,10 +109,10 @@ export function OverviewDashboard({
       <div className="flex flex-wrap items-end justify-between gap-4 pb-2">
         <div>
           <h2 className="font-serif text-3xl font-medium tracking-[-0.025em] text-[#0F3D34] dark:text-[#F2F4F1]">
-            {userName ? `Welcome back, ${userName.split(' ')[0]}` : 'Your work at a glance'}
+            {userName ? `${t.overview.welcomePrefix}, ${userName.split(' ')[0]}` : t.overview.atAGlance}
           </h2>
           <p className="mt-1 text-sm text-[#5C6761] dark:text-[#9CA9A3]">
-            Register any gig, trade job, shop order, or creative bill, save your UPI & bank details once, and chase dues cleanly on WhatsApp, SMS, or Gmail.
+            {t.overview.subtitle}
           </p>
         </div>
 
@@ -119,27 +121,27 @@ export function OverviewDashboard({
             <button
               type="button"
               onClick={onOpenStatements}
-              className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] whitespace-nowrap cursor-pointer"
             >
-              <FileBarChart2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Export Statement
+              <FileBarChart2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {t.overview.exportStatement}
             </button>
           )}
           <button
             type="button"
             onClick={onOpenMessagingSetup}
-            className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-white dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] whitespace-nowrap cursor-pointer"
           >
-            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-            {messagingConfigured ? 'Edit Messaging Setup' : 'Set up Email, WhatsApp & SMS'}
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            {messagingConfigured ? t.overview.editMessaging : t.overview.setupMessaging}
           </button>
           <button
             type="button"
             onClick={onCreateBlank}
-            className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] whitespace-nowrap cursor-pointer"
           >
-            <FilePlus2 className="w-3.5 h-3.5" aria-hidden="true" />
-            New Invoice
+            <FilePlus2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            {t.overview.newInvoice}
           </button>
         </div>
       </div>
@@ -147,32 +149,32 @@ export function OverviewDashboard({
       {/* 4-Column Financial Snapshot */}
       <div className="grid grid-cols-2 lg:grid-cols-4 bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#DDD9CC] dark:divide-[#20302A]">
         <div className="p-5">
-          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">Total Billed</p>
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">{t.overview.totalBilled}</p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#0F3D34] dark:text-[#F2F4F1]">
             {formatCurrency(stats.primary.total, stats.primaryCur)}
           </p>
           <p className="mt-1 text-xs text-[#6F7A74] dark:text-[#72807A] tabular-nums">
-            {invoices.length} {invoices.length === 1 ? 'invoice' : 'invoices'}
+            {invoices.length} {invoices.length === 1 ? t.overview.invoiceSingular : t.overview.invoicePlural}
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">Collected</p>
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">{t.overview.collected}</p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#0F3D34] dark:text-[#34D399]">
             {formatCurrency(stats.primary.paid, stats.primaryCur)}
           </p>
           <p className="mt-1 text-xs text-[#6F7A74] dark:text-[#72807A] tabular-nums">
-            {stats.paidCount} paid
+            {stats.paidCount} {t.overview.paidSuffix}
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">Pending</p>
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">{t.overview.pending}</p>
           <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#B48232] dark:text-[#D8A857]">
             {formatCurrency(stats.primary.pending, stats.primaryCur)}
           </p>
-          <p className="mt-1 text-xs text-[#6F7A74] dark:text-[#72807A]">Awaiting payment</p>
+          <p className="mt-1 text-xs text-[#6F7A74] dark:text-[#72807A]">{t.overview.awaitingPayment}</p>
         </div>
         <div className="p-5">
-          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">Overdue</p>
+          <p className="text-xs font-medium text-[#5C6761] dark:text-[#9CA9A3]">{t.overview.overdue}</p>
           <p
             className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
               stats.overdueCount > 0
@@ -183,7 +185,7 @@ export function OverviewDashboard({
             {formatCurrency(stats.primary.overdue, stats.primaryCur)}
           </p>
           <p className="mt-1 text-xs text-[#6F7A74] dark:text-[#72807A] tabular-nums">
-            {stats.overdueCount} past due
+            {stats.overdueCount} {t.overview.pastDueSuffix}
           </p>
         </div>
       </div>
@@ -193,10 +195,10 @@ export function OverviewDashboard({
         <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-5 py-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
-              Collection Progress ({stats.primaryCur})
+              {t.overview.collectionProgress} ({stats.primaryCur})
             </span>
             <span className="font-mono text-[11px] tabular-nums text-[#5C6761] dark:text-[#9CA9A3]">
-              Collected {stats.paidPct}% · Pending {stats.pendingPct}% · Overdue {stats.overduePct}%
+              {t.overview.collected} {stats.paidPct}% · {t.overview.pending} {stats.pendingPct}% · {t.overview.overdue} {stats.overduePct}%
             </span>
           </div>
           <div className="h-2.5 w-full rounded-full overflow-hidden bg-[#EBE7DC] dark:bg-[#182621] flex">
@@ -228,31 +230,31 @@ export function OverviewDashboard({
         <section className="lg:col-span-8 bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg overflow-hidden">
           <div className="px-5 py-4 border-b border-[#DDD9CC] dark:border-[#20302A] flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
-              Recent Invoices
+              {t.overview.recentInvoices}
             </h3>
             <button
               type="button"
               onClick={() => onSelectView('saved')}
               className="text-xs font-medium text-[#0F3D34] dark:text-[#34D399] hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              View all <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              {t.overview.viewAll} <ArrowRight className="w-3 h-3" aria-hidden="true" />
             </button>
           </div>
 
           {recentInvoices.length === 0 ? (
             <div className="px-5 py-12 text-center space-y-3">
               <p className="text-sm font-medium text-[#0F3D34] dark:text-[#F2F4F1]">
-                No saved invoices yet
+                {t.overview.noSavedTitle}
               </p>
               <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3] max-w-sm mx-auto">
-                Start your first invoice in Invoice Studio and save it here to track payments and follow-ups.
+                {t.overview.noSavedDesc}
               </p>
               <button
                 type="button"
                 onClick={onCreateBlank}
                 className="min-h-[36px] px-4 py-1.5 text-xs font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] cursor-pointer"
               >
-                Create First Invoice
+                {t.overview.createFirstInvoice}
               </button>
             </div>
           ) : (
@@ -298,7 +300,7 @@ export function OverviewDashboard({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
-                Saved Bank Profile
+                {t.overview.savedBankProfile}
               </h3>
               <Lock className="w-4 h-4 text-[#5C6761] dark:text-[#9CA9A3]" aria-hidden="true" />
             </div>
@@ -320,7 +322,7 @@ export function OverviewDashboard({
               </div>
             ) : (
               <p className="text-xs text-[#5C6761] dark:text-[#9CA9A3] leading-relaxed">
-                Save your bank details once so you never retype them on future invoices.
+                {t.overview.saveBankOnce}
               </p>
             )}
             <button
@@ -328,7 +330,7 @@ export function OverviewDashboard({
               onClick={onOpenVault}
               className="w-full min-h-[34px] text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
             >
-              {defaultProfile ? 'Manage Bank Vault' : 'Save Your First Account'}
+              {defaultProfile ? t.overview.manageBankVault : t.overview.saveFirstAccount}
             </button>
           </motion.div>
 
@@ -340,7 +342,7 @@ export function OverviewDashboard({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
-                Follow-ups
+                {t.overview.followUpsCard}
               </h3>
               <Send className="w-4 h-4 text-[#B48232] dark:text-[#D8A857]" aria-hidden="true" />
             </div>
@@ -349,14 +351,14 @@ export function OverviewDashboard({
                 ? `${dueCandidates.length} ${
                     dueCandidates.length === 1 ? 'reminder is' : 'reminders are'
                   } ready to go via Gmail, WhatsApp, or SMS.`
-                : 'No overdue reminders waiting right now.'}
+                : t.overview.noOverdueReminders}
             </p>
             <button
               type="button"
               onClick={() => onSelectView('followups')}
               className="w-full min-h-[34px] text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC]/70 dark:hover:bg-[#182621] cursor-pointer"
             >
-              Open Follow-ups
+              {t.overview.openFollowUps}
             </button>
           </motion.div>
 
@@ -367,18 +369,18 @@ export function OverviewDashboard({
             className="bg-[#0F3D34] dark:bg-[#182621] text-[#F7F5EF] rounded-lg p-5 space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">24 A4 Layouts</h3>
+              <h3 className="text-sm font-semibold">{t.overview.layoutsTitle}</h3>
               <LayoutGrid className="w-4 h-4 text-[#D8A857]" aria-hidden="true" />
             </div>
             <p className="text-xs text-[#C6D4CF] leading-relaxed">
-              Switch between neon, brutalist, pop, editorial, agency, and dark layouts in one click.
+              {t.overview.layoutsDesc}
             </p>
             <button
               type="button"
               onClick={() => onSelectView('templates')}
               className="w-full min-h-[34px] text-xs font-semibold rounded-md bg-[#F3F0E8] text-[#0F3D34] hover:bg-white cursor-pointer"
             >
-              Explore Templates
+              {t.overview.exploreTemplates}
             </button>
           </motion.div>
         </div>

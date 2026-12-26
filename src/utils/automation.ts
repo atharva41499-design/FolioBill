@@ -3,6 +3,8 @@ import type {
   DispatchLogEntry,
   InvoiceData,
 } from '../types/invoice';
+import type { AppLanguage } from '../i18n/languages';
+import { getLocalizedMessageTemplates } from '../i18n/messages';
 import {
   buildOpenInvoiceReminderPayloads,
   buildSmsHref,
@@ -14,6 +16,10 @@ import {
   sanitizeEmailSubject,
 } from './invoiceMath';
 import { sanitizePaymentLinkUrl } from './payments';
+
+export function getLocalizedDefaultTemplates(language: AppLanguage = 'en') {
+  return getLocalizedMessageTemplates(language);
+}
 
 export const DEFAULT_EMAIL_SUBJECT_TEMPLATE =
   'Friendly Reminder: Invoice {{invoiceNumber}} - {{amount}}';
@@ -201,12 +207,14 @@ export function renderFollowUpTemplate(
 export function resolveFollowUpMessages(
   invoice: InvoiceData,
   config: AutomationConfig,
-  defaultCountryCode = '1'
+  defaultCountryCode = '1',
+  language: AppLanguage = 'en'
 ) {
   const fallback = buildOpenInvoiceReminderPayloads(
     invoice,
     defaultCountryCode,
-    config.customFollowUpNote
+    config.customFollowUpNote,
+    language
   );
   const contacts = extractContactsFromInvoice(invoice, defaultCountryCode);
 
@@ -263,7 +271,8 @@ export function computeDueReminderCandidates(
   config: AutomationConfig,
   dispatchLogs: DispatchLogEntry[],
   defaultCountryCode = '1',
-  todayYmd: string = getLocalTodayYmd()
+  todayYmd: string = getLocalTodayYmd(),
+  language: AppLanguage = 'en'
 ): DueReminderCandidate[] {
   if (!config.enableScheduledReminders) return [];
   const todayMs = parseYmdToUtcMidnightMs(todayYmd);
@@ -310,7 +319,12 @@ export function computeDueReminderCandidates(
       continue;
     }
 
-    const resolved = resolveFollowUpMessages(inv, config, defaultCountryCode);
+    const resolved = resolveFollowUpMessages(
+      inv,
+      config,
+      defaultCountryCode,
+      language
+    );
     if (!resolved.recipientEmail && !resolved.recipientPhone) {
       continue;
     }
@@ -343,7 +357,8 @@ export function buildServerReminderSchedulePlans(
   config: AutomationConfig,
   dispatchLogs: DispatchLogEntry[],
   defaultCountryCode = '1',
-  now: Date = new Date()
+  now: Date = new Date(),
+  language: AppLanguage = 'en'
 ): ScheduledReminderPlan[] {
   if (!config.enableScheduledReminders) return [];
   const plans: ScheduledReminderPlan[] = [];
@@ -397,7 +412,12 @@ export function buildServerReminderSchedulePlans(
     const dueMs = parseYmdToUtcMidnightMs(inv.dueDate || '');
     if (dueMs === null) continue;
 
-    const resolved = resolveFollowUpMessages(inv, config, defaultCountryCode);
+    const resolved = resolveFollowUpMessages(
+      inv,
+      config,
+      defaultCountryCode,
+      language
+    );
     if (!resolved.recipientEmail && !resolved.recipientPhone) continue;
 
     for (const rule of rules) {

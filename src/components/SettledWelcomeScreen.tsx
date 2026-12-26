@@ -35,7 +35,9 @@ import indianYogaCoach from '../assets/images/indian_yoga_coach_1798241906702.jp
 import vaultBrassPlates from '../assets/images/vault_brass_plates_1798222022760.jpg';
 import { createBlankInvoice } from '../data/presets';
 import type { TemplateId } from '../types/invoice';
+import { useLanguage } from '../context/LanguageContext';
 import { getWelcomeTimings } from '../utils/welcomeSequence';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { EDITORIAL_EASE, ScrollReveal } from './MotionPrimitives';
 import { ScaledInvoiceSheet } from './ScaledInvoiceSheet';
 
@@ -557,7 +559,7 @@ export function SettledWelcomeScreen(props: SettledWelcomeScreenProps) {
       <div
         data-testid="settled-welcome-screen"
         data-welcome-phase="initializing"
-        className="min-h-[100dvh] w-full bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1]"
+        className="min-h-[100svh] w-full bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1]"
       />
     );
   }
@@ -573,6 +575,7 @@ function SettledWelcomeScreenContent({
   onLogIn,
   onContinueAsGuest,
 }: SettledWelcomeScreenProps) {
+  const { t } = useLanguage();
   const prefersReduced = useReducedMotion() ?? false;
   const [skipped, setSkipped] = useState(false);
 
@@ -723,7 +726,7 @@ function SettledWelcomeScreenContent({
       data-testid="settled-welcome-screen"
       data-welcome-phase={actionsInteractive ? 'ready' : 'entering'}
       data-reduced-motion={prefersReduced ? 'true' : 'false'}
-      className="min-h-[100dvh] w-full bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1] antialiased selection:bg-[#0F3D34] selection:text-[#F3F0E8]"
+      className="min-h-[100svh] w-full bg-[#F3F0E8] dark:bg-[#0A110F] text-[#141917] dark:text-[#F2F4F1] antialiased selection:bg-[#0F3D34] selection:text-[#F3F0E8]"
     >
       {/* Top Scroll Reading Hairline */}
       <motion.div
@@ -747,36 +750,39 @@ function SettledWelcomeScreenContent({
               href="#industries"
               className="hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors whitespace-nowrap shrink-0"
             >
-              Industries
+              {t.landing.navIndustries}
             </a>
             <a
               href="#vault"
               className="hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors whitespace-nowrap shrink-0"
             >
-              Bank Vault
+              {t.landing.navVault}
             </a>
             <a
               href="#automation"
               className="hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors whitespace-nowrap shrink-0"
             >
-              Follow Ups
+              {t.landing.navFollowUps}
             </a>
             <a
               href="#templates"
               className="hover:text-[#0F3D34] dark:hover:text-[#F2F4F1] transition-colors whitespace-nowrap shrink-0"
             >
-              Templates
+              {t.landing.navTemplates}
             </a>
           </nav>
 
-          <button
-            type="button"
-            disabled={isSigningIn}
-            onClick={() => void onLogIn()}
-            className="min-h-[38px] px-4 py-1.5 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-[13px] font-medium tracking-[-0.01em] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-50 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isSigningIn ? 'Signing in...' : 'Sign in'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageSwitcher variant="header" align="right" />
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => void onLogIn()}
+              className="min-h-[38px] px-4 py-1.5 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-[13px] font-medium tracking-[-0.01em] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-50 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isSigningIn ? t.landing.signingIn : t.landing.signIn}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -798,7 +804,7 @@ function SettledWelcomeScreenContent({
               transition={{ duration: 0.45, ease: EDITORIAL_EASE }}
               className="text-xs font-medium tracking-[0.04em] text-[#0F3D34] dark:text-[#34D399]"
             >
-              Built for independent work across India · Free to start
+              {t.landing.heroEyebrow}
             </motion.p>
 
             <motion.div
@@ -817,7 +823,7 @@ function SettledWelcomeScreenContent({
               style={{ textWrap: 'balance' }}
               className="font-serif font-medium text-[2.4rem] sm:text-[3.5rem] leading-[1.03] tracking-[-0.032em] text-[#0F3D34] dark:text-[#F2F4F1] max-w-[13ch]"
             >
-              Your work deserves to get paid.
+              {t.landing.heroHeadline}
             </motion.h1>
 
             <motion.p
@@ -826,7 +832,7 @@ function SettledWelcomeScreenContent({
               transition={{ duration: 0.55, delay: 0.2, ease: EDITORIAL_EASE }}
               className="mt-5 text-[15px] sm:text-[16px] leading-[1.7] text-[#3F4A45] dark:text-[#A9B7AF] max-w-[44ch]"
             >
-              Whether you shot a brand reel, played a cafe gig, baked event trays, dressed a bride, or rewired a switchboard, sending a bill and chasing late dues should take twenty seconds, not ten awkward texts.
+              {t.landing.heroLead}
             </motion.p>
 
             <motion.p
@@ -835,7 +841,7 @@ function SettledWelcomeScreenContent({
               transition={{ duration: 0.55, delay: 0.26, ease: EDITORIAL_EASE }}
               className="mt-3 text-[15px] leading-[1.65] text-[#5C6761] dark:text-[#8E9C95] max-w-[44ch]"
             >
-              Build expressive or simple A4 bills on your phone, generate a scan to pay UPI QR automatically, log partial cash advances, and let WhatsApp, SMS, and Gmail follow up cleanly.
+              {t.lang.outboundNote}
             </motion.p>
 
             <motion.div
@@ -856,7 +862,7 @@ function SettledWelcomeScreenContent({
                 }}
                 className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-[13px] font-semibold tracking-[-0.01em] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-50 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer shadow-[0_14px_30px_-16px_rgba(15,61,52,0.7)]"
               >
-                <span>{isSigningIn ? 'Opening...' : 'Start for free'}</span>
+                <span>{isSigningIn ? t.landing.signingIn : t.landing.ctaPrimary}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
 
@@ -870,7 +876,7 @@ function SettledWelcomeScreenContent({
                 }}
                 className="flex-1 min-h-[48px] px-5 py-2.5 rounded-md bg-white/85 dark:bg-[#111B18]/85 border border-[#0F3D34]/25 dark:border-[#34D399]/30 text-[#0F3D34] dark:text-[#F2F4F1] text-[13px] font-medium tracking-[-0.01em] hover:bg-white dark:hover:bg-[#182621] disabled:opacity-50 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Try without sign in
+                {t.landing.promiseSecondaryCta}
               </button>
             </motion.div>
 
@@ -938,7 +944,7 @@ function SettledWelcomeScreenContent({
                 className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md border border-[#DDD9CC] dark:border-[#20302A] bg-white/85 dark:bg-[#111B18] text-[11px] font-medium text-[#0F3D34] dark:text-[#34D399] hover:border-[#0F3D34] transition-all active:scale-[0.97] cursor-pointer"
               >
                 <Sparkles className="w-3 h-3" aria-hidden="true" />
-                {heroDeckMode === 'invoice' ? 'Preview reminder text' : 'View live A4 bill'}
+                {heroDeckMode === 'invoice' ? t.landing.previewReminder : t.landing.viewLiveBill}
               </button>
             </div>
 
@@ -949,7 +955,7 @@ function SettledWelcomeScreenContent({
                 initial={prefersReduced ? false : { opacity: 0.72, scale: 0.985 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.28, ease: EDITORIAL_EASE }}
-                className="sm:col-span-5 rounded-lg overflow-hidden border border-[#DDD9CC] dark:border-[#20302A] bg-[#EBE7DC] dark:bg-[#111B18] flex flex-col"
+                className="sm:col-span-5 rounded-lg overflow-hidden border border-[#DDD9CC] dark:border-[#20302A] bg-[#EBE7DC] dark:bg-[#111B18] flex flex-col overlap-fade-group shadow-tint-sm"
               >
                 <div className="aspect-[3/4] relative overflow-hidden flex-1">
                   <img
@@ -957,7 +963,7 @@ function SettledWelcomeScreenContent({
                     alt={activeHeroProfile.alt}
                     className="w-full h-full object-cover object-top"
                   />
-                  <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black/88 via-black/50 to-transparent pointer-events-none" />
+                  <div className="absolute inset-x-0 bottom-0 h-44 scrim-photo-deep pointer-events-none" />
                   <figcaption className="absolute inset-x-0 bottom-0 p-4 text-[#F7F5EF] space-y-1.5">
                     <p className="text-[11px] leading-snug text-white/90">
                       {activeHeroProfile.workflowSummary}
@@ -977,7 +983,7 @@ function SettledWelcomeScreenContent({
               {/* Responsive ResizeObserver Fitted Specimen */}
               <motion.div
                 style={{ y: invoiceParallaxY }}
-                className={`sm:col-span-7 w-full aspect-[794/980] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden relative select-none shadow-[0_32px_70px_-34px_rgba(15,61,52,0.42)] ${
+                className={`sm:col-span-7 w-full aspect-[794/980] rounded-lg border border-[#DDD9CC] dark:border-[#20302A] overflow-hidden relative select-none overlap-fade-group shadow-tint-lg ${
                   heroDeckMode === 'invoice' && activeHeroProfile.dark
                     ? 'bg-[#090B10]'
                     : 'bg-white dark:bg-[#111B18]'
@@ -1011,7 +1017,7 @@ function SettledWelcomeScreenContent({
                       <div className="space-y-4">
                         <div className="flex items-center justify-between border-b border-[#DDD9CC] dark:border-[#20302A] pb-3">
                           <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#B48232] dark:text-[#D8A857]">
-                            Zero awkwardness nudge
+                            {t.landing.nudgeLabel}
                           </span>
                           <span className="font-mono text-[11px] text-[#5C6761] dark:text-[#9CA9A3]">
                             {activeHeroProfile.invoiceNumber}
@@ -1021,9 +1027,9 @@ function SettledWelcomeScreenContent({
                         <div className="p-4 rounded-lg bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] space-y-2">
                           <div className="flex items-center gap-2 text-xs font-semibold text-[#0F3D34] dark:text-[#34D399]">
                             <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                            WhatsApp &amp; Messages
+                            {t.landing.waMessagesLabel}
                           </div>
-                          <p className="text-xs leading-relaxed text-[#2E3834] dark:text-[#E5EBE7]">
+                          <p className="text-xs leading-relaxed text-[#2E3834] dark:text-[#E5EBE7] hanging-quote">
                             &ldquo;{activeHeroProfile.nudgeText}&rdquo;
                           </p>
                         </div>
@@ -1031,7 +1037,7 @@ function SettledWelcomeScreenContent({
                         <div className="p-4 rounded-lg bg-white dark:bg-[#182621] border border-[#DDD9CC] dark:border-[#20302A] space-y-2">
                           <div className="flex items-center gap-2 text-xs font-semibold text-[#0F3D34] dark:text-[#F2F4F1]">
                             <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                            Gmail Subject (cleanly formatted)
+                            {t.landing.gmailSubjectLabel}
                           </div>
                           <p className="font-mono text-[11px] text-[#2E3834] dark:text-[#C9D3CE]">
                             Friendly Reminder: Invoice {activeHeroProfile.invoiceNumber} ({formattedHeroTotal})
@@ -1041,7 +1047,7 @@ function SettledWelcomeScreenContent({
 
                       <div className="pt-4 border-t border-[#DDD9CC] dark:border-[#20302A] flex items-center justify-between gap-3">
                         <span className="text-xs text-[#5C6761] dark:text-[#9CA9A3]">
-                          Template: {activeHeroProfile.templateLabel}
+                          {activeHeroProfile.templateLabel}
                         </span>
                         <button
                           type="button"
@@ -1051,7 +1057,7 @@ function SettledWelcomeScreenContent({
                           }}
                           className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-xs font-semibold cursor-pointer active:scale-[0.97]"
                         >
-                          Use this setup
+                          {t.landing.useThisSetup}
                           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
@@ -1061,10 +1067,10 @@ function SettledWelcomeScreenContent({
 
                 {heroDeckMode === 'invoice' && (
                   <div
-                    className={`absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t to-transparent pointer-events-none ${
+                    className={`absolute inset-x-0 bottom-0 h-16 pointer-events-none ${
                       activeHeroProfile.dark
-                        ? 'from-[#090B10]/95 via-[#090B10]/60'
-                        : 'from-white/95 via-white/65'
+                        ? 'scrim-sheet-dark'
+                        : 'scrim-sheet-light'
                     }`}
                   />
                 )}
@@ -1088,11 +1094,11 @@ function SettledWelcomeScreenContent({
               style={{ textWrap: 'balance' }}
               className="mt-2 font-serif text-[2rem] sm:text-[2.75rem] leading-[1.06] tracking-[-0.025em] text-[#0F3D34] dark:text-[#F2F4F1] max-w-[22ch]"
             >
-              Tap any industry to see how your bill, advance, and follow up work.
+              {t.landing.industriesHeading}
             </h2>
           </div>
           <p className="text-[15px] leading-[1.7] text-[#49544F] dark:text-[#9CA9A3] max-w-[46ch]">
-            Settled adapts to the way you get hired, whether that is a cafe stage split, bridal booking deposit, monthly coaching plan, custom pastry box, or electrical callout.
+            {t.landing.industriesSub}
           </p>
         </ScrollReveal>
 
@@ -1104,6 +1110,16 @@ function SettledWelcomeScreenContent({
         >
           {INDUSTRY_CATEGORIES.map((cat) => {
             const active = selectedCategory === cat.id;
+            const catLabel =
+              cat.id === 'all'
+                ? t.landing.catAll
+                : cat.id === 'creators'
+                ? t.landing.catCreators
+                : cat.id === 'events_food'
+                ? t.landing.catEventsFood
+                : cat.id === 'style_wellness'
+                ? t.landing.catStyleWellness
+                : t.landing.catTrades;
             return (
               <button
                 key={cat.id}
@@ -1124,7 +1140,7 @@ function SettledWelcomeScreenContent({
                     : 'bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] text-[#3F4A45] dark:text-[#A9B7AF] hover:border-[#0F3D34]'
                 }`}
               >
-                {cat.label}
+                {catLabel}
               </button>
             );
           })}
@@ -1153,7 +1169,7 @@ function SettledWelcomeScreenContent({
                       alt={item.alt}
                       className="w-full h-full object-cover object-top transition-transform duration-500 ease-out group-hover:scale-[1.03]"
                     />
-                    <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/30 to-transparent pointer-events-none" />
+                    <div className="absolute inset-x-0 bottom-0 h-24 scrim-photo-soft pointer-events-none" />
                     <span className="absolute left-3 bottom-2.5 right-3 font-serif text-[15px] text-white leading-tight">
                       {item.tabLabel}
                     </span>
@@ -1257,7 +1273,7 @@ function SettledWelcomeScreenContent({
                       <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
                       Ready WhatsApp and SMS reminder
                     </div>
-                    <p className="text-xs leading-relaxed text-[#3F4A45] dark:text-[#C9D3CE]">
+                    <p className="text-xs leading-relaxed text-[#3F4A45] dark:text-[#C9D3CE] hanging-quote">
                       &ldquo;{inspectedIndustry.nudgeText}&rdquo;
                     </p>
                   </div>
@@ -1266,10 +1282,10 @@ function SettledWelcomeScreenContent({
                     <button
                       type="button"
                       onClick={onContinueAsGuest}
-                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-xs font-semibold hover:bg-[#165246] dark:hover:bg-[#6EE7B7] transition-all active:scale-[0.97] cursor-pointer"
+                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] text-xs font-semibold hover:bg-[#165246] dark:hover:bg-[#6EE7B7] transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer"
                     >
-                      Build a {inspectedIndustry.tabLabel.toLowerCase()} bill
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      {t.landing.startBillingFor} {inspectedIndustry.tabLabel}
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -1294,7 +1310,7 @@ function SettledWelcomeScreenContent({
                 className="w-full h-full object-cover"
               />
               {/* Interactive Masked Bank Card Overlay */}
-              <div className="absolute inset-x-4 bottom-4 sm:inset-x-6 sm:bottom-6 p-4 sm:p-5 rounded-md bg-[#0F3D34]/95 dark:bg-[#0A110F]/95 backdrop-blur-md text-[#F7F5EF] border border-white/10 shadow-xl">
+              <div className="absolute inset-x-4 bottom-4 sm:inset-x-6 sm:bottom-6 p-4 sm:p-5 rounded-md bg-[#0F3D34]/95 dark:bg-[#0A110F]/95 backdrop-blur-md text-[#F7F5EF] border border-white/10 overlap-fade-group shadow-tint-lg">
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <p className="text-[11px] font-medium tracking-[0.04em] text-[#D8A857]">
@@ -1349,10 +1365,10 @@ function SettledWelcomeScreenContent({
               style={{ textWrap: 'balance' }}
               className="font-serif text-[2rem] sm:text-[2.65rem] leading-[1.08] tracking-[-0.025em] text-[#0F3D34] dark:text-[#F2F4F1]"
             >
-              Type your IFSC and UPI once. Never hunt for them again.
+              {t.landing.vaultHeading}
             </h2>
             <p className="text-[15px] leading-[1.7] text-[#49544F] dark:text-[#9CA9A3] max-w-[50ch]">
-              Keep your personal savings or current account tucked safely inside your private vault. Every new invoice starts pre filled with your UPI QR, while account numbers stay masked until you tap reveal.
+              {t.landing.vaultSub}
             </p>
             <div className="pt-3 space-y-3 text-sm text-[#141917] dark:text-[#F2F4F1]">
               <div className="flex items-start gap-3">
@@ -1382,20 +1398,23 @@ function SettledWelcomeScreenContent({
               style={{ textWrap: 'balance' }}
               className="font-serif text-[2rem] sm:text-[2.65rem] leading-[1.08] tracking-[-0.025em] text-[#0F3D34] dark:text-[#F2F4F1]"
             >
-              Follow up across WhatsApp, Gmail, and normal Messages without sounding pushy.
+              {t.landing.followUpsHeading}
             </h2>
             <p className="text-[15px] leading-[1.7] text-[#49544F] dark:text-[#9CA9A3] max-w-[50ch]">
-              Test how Settled adapts each reminder as an invoice moves from upcoming to overdue or partial advance received.
+              {t.landing.followUpsSub}
             </p>
 
             {/* Reminder Timing Stage Switcher */}
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[#5C6761] dark:text-[#9CA9A3]">
-                1. Pick payment situation
-              </p>
               <div className="flex flex-wrap gap-2">
                 {DISPATCH_STAGES.map((stage) => {
                   const active = stage.key === dispatchStageKey;
+                  const stageLabel =
+                    stage.key === 'upcoming'
+                      ? t.landing.stageTomorrow
+                      : stage.key === 'overdue'
+                      ? t.landing.stageOverdue
+                      : t.landing.stageAdvance;
                   return (
                     <button
                       key={stage.key}
@@ -1407,7 +1426,7 @@ function SettledWelcomeScreenContent({
                           : 'bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] text-[#2E3834] dark:text-[#C9D3CE] hover:border-[#B48232]'
                       }`}
                     >
-                      {stage.label}
+                      {stageLabel}
                     </button>
                   );
                 })}
@@ -1416,15 +1435,12 @@ function SettledWelcomeScreenContent({
 
             {/* Channel Tester */}
             <div className="rounded-lg border border-[#DDD9CC] dark:border-[#20302A] bg-white dark:bg-[#111B18] p-4 space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[#5C6761] dark:text-[#9CA9A3]">
-                2. Choose delivery channel
-              </p>
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
-                    { key: 'sms', label: 'Messages (SMS)', icon: MessageSquare },
-                    { key: 'gmail', label: 'Gmail PDF', icon: Mail },
+                    { key: 'whatsapp', label: t.landing.channelWhatsApp, icon: MessageCircle },
+                    { key: 'sms', label: t.landing.channelSms, icon: MessageSquare },
+                    { key: 'gmail', label: t.landing.channelGmail, icon: Mail },
                   ] as const
                 ).map((ch) => {
                   const Icon = ch.icon;
@@ -1461,7 +1477,7 @@ function SettledWelcomeScreenContent({
                       <p className="font-semibold text-emerald-800 dark:text-emerald-400">
                         WhatsApp + PDF ready ({activeStage.badgeText})
                       </p>
-                      <p className="text-[#2E3834] dark:text-[#E5EBE7] leading-relaxed">
+                      <p className="text-[#2E3834] dark:text-[#E5EBE7] leading-relaxed hanging-quote">
                         &ldquo;{activeStage.whatsappText}&rdquo;
                       </p>
                     </>
@@ -1471,7 +1487,7 @@ function SettledWelcomeScreenContent({
                       <p className="font-semibold text-[#0F3D34] dark:text-[#34D399]">
                         Android Messages &amp; iMessage ({activeStage.badgeText})
                       </p>
-                      <p className="text-[#2E3834] dark:text-[#E5EBE7] leading-relaxed">
+                      <p className="text-[#2E3834] dark:text-[#E5EBE7] leading-relaxed hanging-quote">
                         &ldquo;{activeStage.smsText}&rdquo;
                       </p>
                     </>
@@ -1635,11 +1651,11 @@ function SettledWelcomeScreenContent({
               Expressive A4 Templates
             </p>
             <h2 className="mt-2 font-serif text-[2rem] sm:text-[2.65rem] leading-[1.08] tracking-[-0.025em] text-[#0F3D34] dark:text-[#F2F4F1]">
-              Minimal when you want calm. Loud when you want sparks.
+              {t.landing.templatesHeading}
             </h2>
           </div>
           <p className="text-sm text-[#49544F] dark:text-[#9CA9A3] max-w-[44ch]">
-            Tap any look to open it inside the studio. Switch from neon on black cyber sheets and retro pixel receipts to warm editorial serif in one tap.
+            {t.landing.templatesSub}
           </p>
         </ScrollReveal>
 
@@ -1660,7 +1676,7 @@ function SettledWelcomeScreenContent({
                     insetPx={10}
                     className="h-full"
                   />
-                  <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#EBE7DC]/90 to-transparent dark:from-[#0A110F]/90 pointer-events-none" />
+                  <div className="absolute inset-x-0 bottom-0 h-12 scrim-thumb-edge pointer-events-none" />
                 </div>
                 <div className="px-4 py-3.5 flex items-center justify-between gap-2">
                   <div>
@@ -1672,7 +1688,7 @@ function SettledWelcomeScreenContent({
                     </span>
                   </div>
                   <span className="text-xs font-medium text-[#0F3D34] dark:text-[#34D399] group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1">
-                    Open <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    {t.landing.openWord} <ArrowRight className="w-3 h-3" aria-hidden="true" />
                   </span>
                 </div>
               </motion.button>
@@ -1689,16 +1705,16 @@ function SettledWelcomeScreenContent({
         <div className="max-w-[1320px] mx-auto px-5 sm:px-10 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <ScrollReveal className="lg:col-span-7 space-y-4">
             <p className="font-mono text-xs text-[#D8A857] tracking-[0.04em]">
-              Our promise
+              {t.landing.promiseEyebrow}
             </p>
             <h2
               style={{ textWrap: 'balance' }}
               className="font-serif text-[2rem] sm:text-[2.75rem] leading-[1.08] tracking-[-0.025em]"
             >
-              Managing your payments shouldn&apos;t come with a payment.
+              {t.landing.promiseHeadline}
             </h2>
             <p className="text-[15px] leading-[1.7] text-[#C6D4CF] max-w-[54ch]">
-              Create and save invoices without limits, keep drafts safely when interrupted halfway, attach your UPI QR automatically, and nudge clients across Gmail, WhatsApp, and Messages without subscriptions or hidden cuts.
+              {t.landing.promiseLead}
             </p>
           </ScrollReveal>
 
@@ -1709,7 +1725,7 @@ function SettledWelcomeScreenContent({
               onClick={() => void onLogIn()}
               className="min-h-[48px] px-6 py-2.5 rounded-md bg-[#F3F0E8] text-[#0F3D34] text-[13px] font-semibold hover:bg-white transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Sign in and save to cloud
+              {t.landing.promisePrimaryCta}
             </button>
             <button
               type="button"
@@ -1717,7 +1733,7 @@ function SettledWelcomeScreenContent({
               onClick={onContinueAsGuest}
               className="min-h-[48px] px-6 py-2.5 rounded-md border border-white/30 text-[#F7F5EF] text-[13px] font-medium hover:bg-white/10 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Start right now
+              {t.landing.promiseSecondaryCta}
             </button>
           </ScrollReveal>
         </div>
@@ -1730,11 +1746,11 @@ function SettledWelcomeScreenContent({
               </span>
               <span className="text-white/35">·</span>
               <span className="font-medium text-[#F7F5EF]">
-                Crafted with love in India, for Indians.
+                {t.landing.footerMadeInIndia}
               </span>
             </div>
             <span className="text-[#A8BCB5] text-center sm:text-right">
-              Built for creators, bands, photographers, bakeries, stylists, trades and anyone getting paid for their work.
+              {t.landing.footerTagline}
             </span>
           </div>
         </footer>

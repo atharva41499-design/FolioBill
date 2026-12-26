@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useLanguage } from '../context/LanguageContext';
 import type { CurrencyCode, InvoiceData } from '../types/invoice';
 import { saveBlobToDeviceStorage } from '../utils/deviceFiles';
 import { formatCurrency } from '../utils/invoiceMath';
@@ -36,6 +37,7 @@ export function StatementExportModal({
   onClose,
   onNotice,
 }: StatementExportModalProps) {
+  const { t } = useLanguage();
   const prefersReduced = useReducedMotion() ?? false;
   const monthOptions = useMemo(() => getAvailableStatementMonths(invoices), [invoices]);
   const clientOptions = useMemo(() => getAvailableStatementClients(invoices), [invoices]);
@@ -127,16 +129,16 @@ export function StatementExportModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={prefersReduced ? undefined : { opacity: 0, y: 12, scale: 0.985 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 w-full sm:max-w-3xl max-h-[92dvh] flex flex-col bg-[#F7F5EF] dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-t-2xl sm:rounded-xl shadow-2xl overflow-hidden"
+            className="relative z-10 w-full sm:max-w-3xl max-h-[92svh] flex flex-col bg-[#F7F5EF] dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-t-2xl sm:rounded-xl shadow-tint-lg overflow-hidden overlap-fade-group"
           >
             {/* Header */}
             <div className="px-5 py-4 bg-white dark:bg-[#0D1613] border-b border-[#DDD9CC] dark:border-[#20302A] flex items-start justify-between gap-4 shrink-0">
               <div>
                 <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#0F3D34] dark:text-[#F2F4F1] leading-tight">
-                  Export Statement
+                  {t.statements.title}
                 </h2>
                 <p className="mt-0.5 text-xs text-[#5C6761] dark:text-[#9CA9A3]">
-                  Review how many invoices were generated, how many were paid, and export CSV or PDF for any month and client.
+                  {t.statements.subtitle}
                 </p>
               </div>
               <button
@@ -160,7 +162,7 @@ export function StatementExportModal({
                   <select
                     value={monthKey}
                     onChange={(e) => setMonthKey(e.target.value)}
-                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                   >
                     <option value="all">All Months</option>
                     {monthOptions.map((m) => (
@@ -178,7 +180,7 @@ export function StatementExportModal({
                   <select
                     value={clientKey}
                     onChange={(e) => setClientKey(e.target.value)}
-                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                   >
                     <option value="all">All Clients</option>
                     {clientOptions.map((c) => (
@@ -196,7 +198,7 @@ export function StatementExportModal({
                   <select
                     value={currencyFilter}
                     onChange={(e) => setCurrencyFilter(e.target.value as CurrencyCode | 'all')}
-                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:outline-none focus:border-[#0F3D34] dark:focus:border-[#34D399]"
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-[#0D1613] border border-[#DDD9CC] dark:border-[#20302A] rounded-md text-[#141917] dark:text-[#F2F4F1] focus:border-[#0F3D34] dark:focus:border-[#34D399]"
                   >
                     <option value="all">All Currencies</option>
                     {currencyOptions.map((cur) => (
@@ -420,18 +422,18 @@ export function StatementExportModal({
                   type="button"
                   disabled={isExporting}
                   onClick={() => void handleExportCsv()}
-                  className="flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-[#F7F5EF] dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-45 cursor-pointer"
+                  className="flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9C4B4] dark:border-[#2B4038] bg-[#F7F5EF] dark:bg-[#111B18] text-[#0F3D34] dark:text-[#F2F4F1] hover:bg-[#EBE7DC] dark:hover:bg-[#182621] disabled:opacity-45 whitespace-nowrap cursor-pointer"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   Export CSV
                 </button>
                 <button
                   type="button"
                   disabled={isExporting}
                   onClick={() => void handleExportPdf()}
-                  className="flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-45 cursor-pointer"
+                  className="flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#0F3D34] dark:bg-[#34D399] text-[#F7F5EF] dark:text-[#06130F] hover:bg-[#165246] dark:hover:bg-[#6EE7B7] disabled:opacity-45 whitespace-nowrap cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   {isExporting ? 'Generating...' : 'Download PDF Statement'}
                 </button>
               </div>

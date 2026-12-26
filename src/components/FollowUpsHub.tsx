@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
+import { useLanguage } from '../context/LanguageContext';
 import { createInfluencerSampleInvoice } from '../data/presets';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import type {
   AutomationCapabilities,
   AutomationConfig,
@@ -100,6 +102,7 @@ export function FollowUpsHub({
   onRefreshCapabilities,
   onOpenSignIn,
 }: FollowUpsHubProps) {
+  const { language, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<HubTab>('queue');
   const [previewCandidate, setPreviewCandidate] = useState<InvoiceData | null>(null);
   const [schedulingInvoiceId, setSchedulingInvoiceId] = useState<string | null>(null);
@@ -153,9 +156,10 @@ export function FollowUpsHub({
       resolveFollowUpMessages(
         templatePreviewInvoice,
         automationConfig,
-        defaultCountryCode
+        defaultCountryCode,
+        language
       ),
-    [templatePreviewInvoice, automationConfig, defaultCountryCode]
+    [templatePreviewInvoice, automationConfig, defaultCountryCode, language]
   );
 
   const filteredLogs = useMemo(() => {
@@ -213,18 +217,18 @@ export function FollowUpsHub({
   };
 
   const tabs: Array<{ id: HubTab; label: string; count?: number }> = [
-    { id: 'queue', label: 'Action Queue', count: dueCandidates.length },
-    { id: 'sequences', label: 'Sequences & Templates' },
+    { id: 'queue', label: t.followups.tabQueue, count: dueCandidates.length },
+    { id: 'sequences', label: t.followups.tabSequences },
     {
       id: 'history',
-      label: 'Scheduled Jobs & History',
+      label: t.followups.tabHistory,
       count: activeJobs.length > 0 ? activeJobs.length : undefined,
     },
-    { id: 'channels', label: 'Messaging Setup' },
+    { id: 'channels', label: t.followups.tabChannels },
   ];
 
   const previewModalResolved = previewCandidate
-    ? resolveFollowUpMessages(previewCandidate, automationConfig, defaultCountryCode)
+    ? resolveFollowUpMessages(previewCandidate, automationConfig, defaultCountryCode, language)
     : null;
 
   return (
@@ -373,6 +377,11 @@ export function FollowUpsHub({
           <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
           Messaging Setup
         </button>
+      </div>
+
+      {/* Outbound Message Language Picker */}
+      <div className="bg-white dark:bg-[#111B18] border border-[#DDD9CC] dark:border-[#20302A] rounded-lg px-5 py-4">
+        <LanguageSwitcher variant="inline" />
       </div>
 
       {/* Live Animated Automation Sequence Timeline */}
