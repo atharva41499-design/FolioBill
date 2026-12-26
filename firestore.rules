@@ -196,7 +196,7 @@ service cloud.firestore {
     function isValidAutomationConfig(data, userId, ruleId) {
       let keys = data.keys();
       return keys.size() >= 13
-        && keys.size() <= 17
+        && keys.size() <= 18
         && keys.hasOnly([
           'id', 'ownerId', 'autoSendOnFinalize', 'enableScheduledReminders',
           'remindBeforeDueDays', 'remindOnDueDate', 'remind3DaysOverdue',

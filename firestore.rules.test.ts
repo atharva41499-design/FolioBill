@@ -1745,3 +1745,48 @@ test('9. Verified owner can clean up orphaned line items and payment docs after 
   );
 });
 
+test('10. isValidAutomationConfig key cap matches hasOnly allowlist and allows all 18 fields written by saveAutomationConfigToFirestore', () => {
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+  const start = rules.indexOf('function isValidAutomationConfig');
+  assert.ok(start > 0, 'isValidAutomationConfig must exist');
+  const end = rules.indexOf('\n    }', start);
+  const block = rules.slice(start, end);
+
+  const hasOnlyMatch = block.match(/keys\.hasOnly\(\[([\s\S]*?)\]\)/);
+  assert.ok(hasOnlyMatch, 'isValidAutomationConfig must define keys.hasOnly([...])');
+  const allowedKeys = [...hasOnlyMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.equal(allowedKeys.length, 18, 'Expected 18 allowed AutomationConfig keys');
+
+  const maxMatch = block.match(/keys\.size\(\)\s*<=\s*(\d+)/);
+  assert.ok(maxMatch, 'isValidAutomationConfig must define max keys.size()');
+  const maxKeys = Number(maxMatch[1]);
+  assert.ok(
+    maxKeys >= allowedKeys.length,
+    `isValidAutomationConfig keys.size() <= ${maxKeys} rejects valid ${allowedKeys.length}-key payloads`
+  );
+
+  // Verify every isValid* helper's max keys.size() is >= its keys.hasOnly() count
+  const helperBlocks = rules.split(/\n    function /).slice(1);
+  for (const hb of helperBlocks) {
+    const name = hb.split('(')[0];
+    const only = hb.match(/keys\.hasOnly\(\[([\s\S]*?)\]\)/);
+    if (!only) continue;
+    const count = [...only[1].matchAll(/'([^']+)'/g)].length;
+    const exact = hb.match(/keys\.size\(\)\s*==\s*(\d+)/);
+    const max = hb.match(/keys\.size\(\)\s*<=\s*(\d+)/);
+    if (exact) {
+      assert.equal(
+        Number(exact[1]),
+        count,
+        `${name} exact keys.size() == ${exact[1]} must match hasOnly count (${count})`
+      );
+    }
+    if (max) {
+      assert.equal(
+        Number(max[1]),
+        count,
+        `${name} max keys.size() <= ${max[1]} must match hasOnly count (${count})`
+      );
+    }
+  }
+});
